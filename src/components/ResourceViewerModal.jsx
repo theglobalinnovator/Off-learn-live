@@ -9,6 +9,8 @@ import {
   Maximize2,
   Minimize2,
   Loader2,
+  FileText,
+  ExternalLink,
 } from 'lucide-react'
 import { Badge } from './ui/badge'
 import { Button } from './ui/button'
@@ -157,14 +159,14 @@ export default function ResourceViewerModal({
   if (!item) return null
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-2 backdrop-blur-sm sm:p-4">
       <div
         className={`flex flex-col overflow-hidden rounded-3xl border border-white/15 bg-navy-soft shadow-2xl transition-all ${
-          expanded ? 'h-[96vh] w-[98vw]' : 'h-[86vh] w-full max-w-5xl'
+          expanded ? 'h-[96vh] w-[98vw]' : 'h-[90vh] w-full max-w-5xl sm:h-[86vh]'
         }`}
       >
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-6 py-4">
-          <div className="min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-3.5 sm:px-6 sm:py-4">
+          <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant="amber">{isDoc ? 'IndexedDB File' : 'Saved Note'}</Badge>
               <Badge variant="outline">{course}</Badge>
@@ -179,7 +181,9 @@ export default function ResourceViewerModal({
                 </span>
               ) : null}
             </div>
-            <h2 className="mt-1.5 truncate text-lg font-bold text-surface">{title}</h2>
+            <h2 className="mt-1.5 truncate text-base font-bold text-surface sm:text-lg">
+              {title}
+            </h2>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -221,7 +225,7 @@ export default function ResourceViewerModal({
               type="button"
               onClick={() => setExpanded((e) => !e)}
               title={expanded ? 'Exit fullscreen' : 'Fullscreen'}
-              className="cursor-pointer rounded-xl border border-white/15 p-2 text-muted hover:bg-white/10 hover:text-surface"
+              className="hidden cursor-pointer rounded-xl border border-white/15 p-2 text-muted hover:bg-white/10 hover:text-surface sm:inline-flex"
             >
               {expanded ? (
                 <Minimize2 className="h-4 w-4" />
@@ -241,16 +245,63 @@ export default function ResourceViewerModal({
           </div>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto p-6">
+        <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
           {tab === 'reader' ? (
             pdfUrl ? (
-              <iframe
-                src={pdfUrl}
-                title={title}
-                className="h-full min-h-[60vh] w-full rounded-2xl border border-white/10 bg-navy"
-              />
+              <div className="h-full min-h-[55vh] space-y-4">
+                {/* Desktop inline PDF iframe */}
+                <iframe
+                  src={pdfUrl}
+                  title={title}
+                  className="hidden h-full min-h-[60vh] w-full rounded-2xl border border-white/10 bg-navy md:block"
+                />
+
+                {/* Mobile-friendly PDF fallback (avoids raw UUID blob placeholder) */}
+                <div className="space-y-4 md:hidden">
+                  <div className="flex flex-col items-center gap-3 rounded-2xl border border-white/10 bg-navy/70 p-6 text-center">
+                    <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-amber/15 text-amber">
+                      <FileText className="h-6 w-6" />
+                    </div>
+                    <div>
+                      <p className="text-sm font-bold text-surface break-words">{title}</p>
+                      <p className="mt-1 text-xs text-muted">
+                        Mobile browsers don’t display PDFs inline. Open it in your phone’s PDF viewer or read the extracted text below.
+                      </p>
+                    </div>
+                    <div className="flex w-full flex-col gap-2 sm:flex-row sm:justify-center">
+                      <a
+                        href={pdfUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber px-4 py-2.5 text-xs font-bold text-navy hover:opacity-90"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" /> Open PDF
+                      </a>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={handleDownload}
+                      >
+                        <Download className="h-3.5 w-3.5" /> Download PDF
+                      </Button>
+                    </div>
+                  </div>
+
+                  {extractedText && (
+                    <div className="space-y-2">
+                      <p className="text-xs font-semibold text-amber">
+                        Extracted text preview (offline)
+                      </p>
+                      <div className="whitespace-pre-wrap break-words rounded-2xl border border-white/10 bg-navy/60 p-4 text-xs leading-relaxed text-surface/90">
+                        {extractedText}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
             ) : (
-              <div className="whitespace-pre-wrap rounded-2xl border border-white/10 bg-navy/60 p-5 text-sm leading-relaxed text-surface/90">
+              <div className="whitespace-pre-wrap break-words rounded-2xl border border-white/10 bg-navy/60 p-4 text-sm leading-relaxed text-surface/90 sm:p-5">
                 {extractedText || item.body || 'No readable text available for this file.'}
               </div>
             )
@@ -270,7 +321,7 @@ export default function ResourceViewerModal({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 px-6 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-white/10 px-4 py-3.5 sm:px-6 sm:py-4">
           <Button
             type="button"
             size="sm"
@@ -281,7 +332,7 @@ export default function ResourceViewerModal({
             {item.reviewed ? 'Reviewed' : 'Mark as reviewed'}
           </Button>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
             <Button type="button" size="sm" variant="outline" onClick={handleDownload}>
               <Download className="h-3.5 w-3.5" /> Download
             </Button>

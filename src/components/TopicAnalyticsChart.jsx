@@ -46,16 +46,16 @@ export default function TopicAnalyticsChart({ topicAccuracy = {} }) {
   }, [data])
 
   return (
-    <Card className="p-7">
+    <Card className="min-w-0 overflow-hidden p-5 sm:p-7">
       <CardHeader className="mb-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <CardTitle className="text-xl">Topic Analytics &amp; Mastery</CardTitle>
             <CardDescription>
-              Interactive Recharts view • Updated locally after each CBT run.
+              Interactive view • Updated locally after each CBT run.
             </CardDescription>
           </div>
-          <div className="flex items-center gap-3 text-xs font-semibold">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs font-semibold">
             <span className="rounded-full border border-white/10 bg-navy/70 px-3 py-1 text-surface">
               Avg: {avg}%
             </span>
@@ -72,7 +72,36 @@ export default function TopicAnalyticsChart({ topicAccuracy = {} }) {
         </div>
       </CardHeader>
 
-      <div className="h-[380px] w-full">
+      {/* Mobile view: full-width readable progress bars */}
+      <div className="space-y-3.5 md:hidden">
+        {data.map((entry) => (
+          <div key={entry.topic} className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="min-w-0 truncate font-semibold text-surface">
+                {entry.topic}
+              </span>
+              <span
+                className="shrink-0 font-bold"
+                style={{ color: getBarColor(entry.score) }}
+              >
+                {entry.score}%
+              </span>
+            </div>
+            <div className="h-2.5 w-full overflow-hidden rounded-full bg-navy/80">
+              <div
+                className="h-full rounded-full transition-all"
+                style={{
+                  width: `${Math.max(0, Math.min(100, entry.score))}%`,
+                  backgroundColor: getBarColor(entry.score),
+                }}
+              />
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Desktop view: Recharts horizontal bar chart */}
+      <div className="hidden h-[380px] w-full md:block">
         <ResponsiveContainer width="100%" height="100%">
           <BarChart
             data={data}

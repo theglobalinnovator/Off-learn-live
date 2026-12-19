@@ -196,11 +196,11 @@ export default function StudyPlannerCard({
   }
 
   return (
-    <div className="space-y-6">
-      <Card className="p-7">
+    <div className="min-w-0 space-y-6">
+      <Card className="min-w-0 overflow-hidden p-5 sm:p-7">
         <CardHeader className="mb-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
+            <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2.5">
                 <CardTitle className="text-xl">
                   Upload-Driven Study Plan &amp; Weak Topics
@@ -215,14 +215,14 @@ export default function StudyPlannerCard({
                 Generated from your uploaded files and notes—finished topics stay marked and can be reopened anytime to re-read.
               </CardDescription>
             </div>
-            <label className="flex items-center gap-2 text-xs text-muted">
-              <Calendar className="h-4 w-4 text-amber" />
-              Exam date:
+            <label className="flex w-full items-center gap-2 text-xs text-muted sm:w-auto">
+              <Calendar className="h-4 w-4 shrink-0 text-amber" />
+              <span className="shrink-0">Exam date:</span>
               <input
                 type="date"
                 value={examDate}
                 onChange={(e) => onChangeExamDate?.(e.target.value)}
-                className="rounded-xl border border-white/15 bg-navy px-3 py-1.5 text-xs text-surface"
+                className="min-w-0 flex-1 rounded-xl border border-white/15 bg-navy px-3 py-1.5 text-xs text-surface sm:flex-none"
               />
             </label>
           </div>
@@ -234,7 +234,7 @@ export default function StudyPlannerCard({
             <strong className="text-surface">Sources &amp; Class Pack</strong> to build your study plan from your actual coursework.
           </div>
         ) : (
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="grid min-w-0 gap-4 md:grid-cols-2">
             {priorities.map((item) => {
               const doneMeta = completedTopics?.[item.topic]
               const isDone = Boolean(doneMeta)
@@ -242,13 +242,13 @@ export default function StudyPlannerCard({
               return (
                 <div
                   key={item.id}
-                  className={`flex flex-col justify-between gap-4 rounded-2xl border p-5 transition ${
+                  className={`flex min-w-0 flex-col justify-between gap-4 overflow-hidden rounded-2xl border p-4 transition sm:p-5 ${
                     isDone
                       ? 'border-green/35 bg-green/10'
                       : 'border-white/10 bg-navy/60'
                   }`}
                 >
-                  <div>
+                  <div className="min-w-0">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
                         <Badge variant="amber">
@@ -268,17 +268,17 @@ export default function StudyPlannerCard({
                         <Clock className="mr-1 h-3 w-3" /> {item.label}
                       </Badge>
                     </div>
-                    <h3 className="mt-3 text-base font-bold text-surface">
+                    <h3 className="mt-3 break-words text-base font-bold text-surface">
                       {item.topic}
                     </h3>
-                    <p className="mt-1 flex items-center gap-1.5 text-[11px] text-amber/90">
+                    <p className="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] text-amber/90">
                       <FileText className="h-3 w-3 shrink-0" />
                       <span className="truncate">
                         {item.sourceTitle}
                         {item.sourceRef ? ` • ${item.sourceRef}` : ''}
                       </span>
                     </p>
-                    <p className="mt-1.5 line-clamp-2 text-xs text-muted">
+                    <p className="mt-1.5 line-clamp-2 break-words text-xs text-muted">
                       {item.summary}
                     </p>
                     {isDone && (
@@ -295,6 +295,7 @@ export default function StudyPlannerCard({
                       size="sm"
                       variant={isDone ? 'outline' : 'default'}
                       onClick={() => handleStartTopic(item)}
+                      className="w-full justify-center sm:w-auto"
                     >
                       {isDone ? (
                         <>
@@ -314,10 +315,10 @@ export default function StudyPlannerCard({
         )}
       </Card>
 
-      <Card className="p-7">
+      <Card className="min-w-0 overflow-hidden p-5 sm:p-7">
         <CardHeader className="mb-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
+            <div className="min-w-0">
               <CardTitle className="text-xl">Daily &amp; Weekly Study Timetable</CardTitle>
               <CardDescription>
                 Build your own schedule around lectures and deadlines. Saved offline on this device.
@@ -342,7 +343,7 @@ export default function StudyPlannerCard({
           <select
             value={cadence}
             onChange={(e) => setCadence(e.target.value)}
-            className="rounded-xl border border-white/15 bg-navy px-3 py-2.5 text-xs font-semibold text-surface"
+            className="w-full rounded-xl border border-white/15 bg-navy px-3 py-2.5 text-xs font-semibold text-surface"
           >
             <option value="Weekly">Weekly</option>
             <option value="Daily">Daily</option>
@@ -350,7 +351,7 @@ export default function StudyPlannerCard({
           <select
             value={day}
             onChange={(e) => setDay(e.target.value)}
-            className="rounded-xl border border-white/15 bg-navy px-3 py-2.5 text-xs font-semibold text-surface"
+            className="w-full rounded-xl border border-white/15 bg-navy px-3 py-2.5 text-xs font-semibold text-surface"
           >
             {DAYS.map((d) => (
               <option key={d} value={d}>
@@ -362,14 +363,14 @@ export default function StudyPlannerCard({
             type="time"
             value={time}
             onChange={(e) => setTime(e.target.value)}
-            className="rounded-xl border border-white/15 bg-navy px-3 py-2.5 text-xs text-surface"
+            className="w-full rounded-xl border border-white/15 bg-navy px-3 py-2.5 text-xs text-surface"
           />
           <input
             type="text"
             value={topic}
             onChange={(e) => setTopic(e.target.value)}
             placeholder="Course / topic (e.g. GET307 Propositional Logic)"
-            className="rounded-xl border border-white/15 bg-navy px-3 py-2.5 text-xs text-surface sm:col-span-2"
+            className="w-full rounded-xl border border-white/15 bg-navy px-3 py-2.5 text-xs text-surface sm:col-span-2"
           />
           <div className="flex gap-2">
             <input
@@ -379,10 +380,10 @@ export default function StudyPlannerCard({
               step={15}
               value={minutes}
               onChange={(e) => setMinutes(e.target.value)}
-              className="w-20 rounded-xl border border-white/15 bg-navy px-2.5 py-2.5 text-xs text-surface"
+              className="w-20 shrink-0 rounded-xl border border-white/15 bg-navy px-2.5 py-2.5 text-xs text-surface"
             />
             <Button type="submit" size="sm" className="flex-1">
-              <Plus className="h-3.5 w-3.5" /> Add block
+              <Plus className="h-3.5 w-3.5" /> Add
             </Button>
           </div>
         </form>
@@ -396,21 +397,21 @@ export default function StudyPlannerCard({
             {visibleSchedule.map((blk) => (
               <div
                 key={blk.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-navy/55 px-4 py-3 text-xs"
+                className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-navy/55 px-4 py-3 text-xs"
               >
-                <div className="flex items-center gap-3">
+                <div className="flex min-w-0 flex-1 items-center gap-3">
                   <button
                     type="button"
                     onClick={() => handleToggleDone(blk.id)}
-                    className="cursor-pointer text-muted hover:text-green"
+                    className="shrink-0 cursor-pointer text-muted hover:text-green"
                   >
                     <CheckCircle2
                       className={`h-4 w-4 ${blk.done ? 'text-green' : ''}`}
                     />
                   </button>
-                  <div>
+                  <div className="min-w-0">
                     <p
-                      className={`font-semibold ${
+                      className={`break-words font-semibold ${
                         blk.done ? 'line-through text-muted' : 'text-surface'
                       }`}
                     >
@@ -422,7 +423,7 @@ export default function StudyPlannerCard({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex shrink-0 items-center gap-2">
                   <Button
                     type="button"
                     size="sm"

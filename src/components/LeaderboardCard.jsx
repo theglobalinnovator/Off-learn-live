@@ -10,7 +10,7 @@ const SIMULATED_PEERS = [
 ]
 
 export default function LeaderboardCard({ session, stats = {}, docsCount = 0 }) {
-  const myName = session?.name || 'You'
+  const myName = session?.name || session?.username || 'You'
   const myEntry = {
     id: 'me',
     name: `${myName} (You)`,
@@ -30,12 +30,12 @@ export default function LeaderboardCard({ session, stats = {}, docsCount = 0 }) 
   const reviewedCount = stats.reviewedCount || 0
 
   return (
-    <Card className="p-7">
+    <Card className="min-w-0 overflow-hidden p-5 sm:p-7">
       <CardHeader className="mb-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <CardTitle className="flex items-center gap-2 text-xl">
-              <Trophy className="h-5 w-5 text-amber" />
+              <Trophy className="h-5 w-5 shrink-0 text-amber" />
               Class Leaderboard &amp; Study Volume
             </CardTitle>
             <CardDescription>
@@ -81,15 +81,15 @@ export default function LeaderboardCard({ session, stats = {}, docsCount = 0 }) 
         {rows.map((r, idx) => (
           <div
             key={r.id}
-            className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs ${
+            className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-3 text-xs sm:px-4 ${
               r.isMe
                 ? 'border-amber/50 bg-amber/10'
                 : 'border-white/10 bg-navy/55'
             }`}
           >
-            <div className="flex min-w-0 items-center gap-3">
+            <div className="flex min-w-0 flex-1 items-center gap-3">
               <span
-                className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${
+                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${
                   idx === 0
                     ? 'bg-amber text-navy'
                     : 'border border-white/15 bg-navy text-muted'
@@ -98,20 +98,20 @@ export default function LeaderboardCard({ session, stats = {}, docsCount = 0 }) 
                 {idx + 1}
               </span>
               <div className="min-w-0">
-                <p className={`truncate font-bold ${r.isMe ? 'text-amber' : 'text-surface'}`}>
+                <p className={`truncate text-sm font-bold ${r.isMe ? 'text-amber' : 'text-surface'}`}>
                   {r.name}
                 </p>
-                <p className="text-[11px] text-muted">
+                <p className="truncate text-[11px] text-muted">
                   {r.level} • {r.volumeDocs} docs • {r.volumeCbt} CBTs
                 </p>
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-3">
+            <div className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-3">
+              <Badge variant={r.isMe ? 'amber' : 'outline'}>{r.points} pts</Badge>
               <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-coral">
                 <Flame className="h-3 w-3" /> {r.streakDays}d
               </span>
-              <Badge variant={r.isMe ? 'amber' : 'outline'}>{r.points} pts</Badge>
             </div>
           </div>
         ))}
