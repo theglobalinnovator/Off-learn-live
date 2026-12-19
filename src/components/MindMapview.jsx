@@ -367,7 +367,7 @@ export default function MindMapView({
                               }
                               className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 text-[10px] font-semibold text-amber hover:bg-amber/15"
                             >
-                              Ask
+                              Ask AI
                             </button>
                           )}
                         </li>
