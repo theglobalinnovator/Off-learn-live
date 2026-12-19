@@ -247,8 +247,8 @@ export const DEFAULT_COURSES = [
 ]
 
 const DEFAULT_STATS = {
-  streakDays: 1,
-  bestStreak: 1,
+  streakDays: 0,
+  bestStreak: 0,
   lastStudyDate: null,
   points: 0,
   weeklyGoalTarget: 5,
@@ -264,28 +264,8 @@ const DEFAULT_STATS = {
   customCbts: [],
   mistakes: [],
   attempts: [],
-  topicAccuracy: {
-    'DC Network Analysis': 50,
-    'AC Phasors & Power': 75,
-    'Differential Equations': 60,
-    'Linear Algebra': 80,
-    'Laws of Thermodynamics': 55,
-    'Power Cycles': 70,
-    'Algorithms & Complexity': 85,
-    'Data & Execution': 75,
-    'Engineering Practice': 90,
-    'Technical Literacy': 80,
-  },
-  sources: [
-    {
-      id: 'src-1',
-      title: 'KVL & KCL Quick Sheet',
-      course: 'Circuit Theory',
-      body: 'Sum of voltages around any closed loop = 0. Sum of currents at a node = 0.',
-      reviewed: false,
-      savedOffline: true,
-    },
-  ],
+  topicAccuracy: {},
+  sources: [],
   unlockedPacks: [],
   schedule: [],
   outbox: [],
@@ -329,11 +309,11 @@ export function loadUserStats(username = 'guest') {
       customCbts: Array.isArray(parsed.customCbts) ? parsed.customCbts : [],
       mistakes: Array.isArray(parsed.mistakes) ? parsed.mistakes : [],
       attempts: Array.isArray(parsed.attempts) ? parsed.attempts : [],
-      topicAccuracy: {
-        ...defaults.topicAccuracy,
-        ...(parsed.topicAccuracy || {}),
-      },
-      sources: Array.isArray(parsed.sources) ? parsed.sources : defaults.sources,
+      topicAccuracy:
+        parsed.topicAccuracy && typeof parsed.topicAccuracy === 'object'
+          ? parsed.topicAccuracy
+          : {},
+      sources: Array.isArray(parsed.sources) ? parsed.sources : [],
       unlockedPacks: Array.isArray(parsed.unlockedPacks) ? parsed.unlockedPacks : [],
       schedule: Array.isArray(parsed.schedule) ? parsed.schedule : [],
       outbox: Array.isArray(parsed.outbox) ? parsed.outbox : [],

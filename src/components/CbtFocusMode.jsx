@@ -58,7 +58,7 @@ export default function CbtFocusMode({
   }, [open, course?.id, durationSeconds])
 
   useEffect(() => {
-    if (!open || submitted) return undefined
+    if (!open || submitted || questions.length === 0) return undefined
     const timer = setInterval(() => {
       setSecondsLeft((prev) => {
         if (prev <= 1) {
@@ -91,7 +91,7 @@ export default function CbtFocusMode({
   }
 
   function handleSubmit() {
-    if (submitted) return
+    if (submitted || questions.length === 0) return
     let correct = 0
     for (const q of questions) {
       if (answers[q.id] === q.answerIndex) correct += 1
@@ -132,10 +132,12 @@ export default function CbtFocusMode({
         </div>
 
         <div className="flex items-center gap-3">
-          <Badge variant={secondsLeft <= 30 ? 'coral' : 'amber'}>
-            <Timer className="h-3.5 w-3.5" /> {mins}:{secs}
-          </Badge>
-          {!submitted && (
+          {questions.length > 0 && (
+            <Badge variant={secondsLeft <= 30 ? 'coral' : 'amber'}>
+              <Timer className="h-3.5 w-3.5" /> {mins}:{secs}
+            </Badge>
+          )}
+          {!submitted && questions.length > 0 && (
             <Button type="button" size="sm" onClick={handleSubmit}>
               Submit test
             </Button>
@@ -292,7 +294,15 @@ export default function CbtFocusMode({
             </div>
           </div>
         ) : (
-          <p className="text-sm text-muted">No questions available for this course.</p>
+          <div className="flex flex-col items-center justify-center gap-4 rounded-3xl border border-dashed border-white/15 bg-navy-soft/60 p-10 text-center">
+            <p className="text-base font-bold text-surface">No CBT questions yet</p>
+            <p className="max-w-md text-xs text-muted">
+              Create your own CBT from the Timed CBT section before launching focus mode.
+            </p>
+            <Button type="button" size="sm" onClick={handleExit}>
+              Back to Dashboard
+            </Button>
+          </div>
         )}
 
         {/* Bottom navigation bar */}

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   Flame,
   Award,
@@ -7,10 +7,17 @@ import {
   CheckCircle2,
   Lock,
   Plus,
+  RefreshCw,
 } from 'lucide-react'
 import { Card, CardHeader, CardTitle, CardDescription } from './ui/card'
 import { Badge } from './ui/badge'
 import { Button } from './ui/button'
+import { isSupabaseEnabled } from '../lib/supabase'
+import {
+  fetchClassroomMembers,
+  upsertClassroom,
+  syncMemberToClassroom,
+} from '../lib/classroomSync'
 
 const WEEKLY_REWARDS = [
   { rank: 1, title: 'Gold Scholar Pack + 500 XP', requirement: 'Top weekly XP in cohort' },
@@ -29,9 +36,41 @@ export default function StreaksBadgesSection({
   const [classCode, setClassCode] = useState('')
   const [classTitle, setClassTitle] = useState('')
   const [statusMsg, setStatusMsg] = useState('')
+  const [selectedRoomCode, setSelectedRoomCode] = useState('')
+  const [roomMembers, setRoomMembers] = useState([])
+  const [loadingMembers, setLoadingMembers] = useState(false)
 
   const classrooms = stats?.classrooms || []
   const claimedWeek = stats?.claimedWeeklyRewardWeek || ''
+
+  useEffect(() => {
+    if (!selectedRoomCode && classrooms.length > 0) {
+      setSelectedRoomCode(classrooms[0].code)
+    }
+  }, [classrooms, selectedRoomCode])
+
+  async function loadRoomRoster(code) {
+    if (!code || !isSupabaseEnabled()) {
+      setRoomMembers([])
+      return
+    }
+    setLoadingMembers(true)
+    try {
+      const rows = await fetchClassroomMembers(code)
+      setRoomMembers(rows)
+    } catch {
+      setRoomMembers([])
+    } finally {
+      setLoadingMembers(false)
+    }
+  }
+
+  useEffect(() => {
+    if (selectedRoomCode) {
+      loadRoomRoster(selectedRoomCode)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedRoomCode])
 
   const currentWeekKey = useMemo(() => {
     const now = new Date()
@@ -43,6 +82,16 @@ export default function StreaksBadgesSection({
   }, [])
 
   const leaders = useMemo(() => {
+    if (roomMembers.length > 0) {
+      return roomMembers.map((m) => ({
+        name: m.display_name || m.username,
+        course: m.level || '300L',
+        points: m.points || 0,
+        streak: m.streak_days || 0,
+        isUser: m.username === session?.username,
+      }))
+    }
+
     const userPoints = stats?.points || 0
     const base = [
       { name: 'Amina K.', course: '300L EEE', points: 420, streak: 9 },
@@ -57,23 +106,48 @@ export default function StreaksBadgesSection({
       { name: 'Zainab M.', course: '300L CHE', points: 185, streak: 4 },
     ]
     return base.sort((a, b) => b.points - a.points)
-  }, [session?.name, session?.level, stats?.points, stats?.streakDays])
+  }, [roomMembers, session?.name, session?.username, session?.level, stats?.points, stats?.streakDays])
 
   const userRank = leaders.findIndex((l) => l.isUser) + 1
   const canClaimReward =
     userRank >= 1 && userRank <= 3 && claimedWeek !== currentWeekKey
 
-  function handleCreateOrJoinClass(e) {
+  async function handleCreateOrJoinClass(e) {
     e.preventDefault()
     const cleanCode = classCode.trim().toUpperCase()
     if (!cleanCode) return
+    const cleanTitle = classTitle.trim() || `${cleanCode} Study Room`
+
     onJoinClassroom?.({
       code: cleanCode,
-      title: classTitle.trim() || `${cleanCode} Study Room`,
+      title: cleanTitle,
       docsCount,
     })
+    setSelectedRoomCode(cleanCode)
     setClassCode('')
     setClassTitle('')
+
+    if (isSupabaseEnabled()) {
+      try {
+        await upsertClassroom({
+          code: cleanCode,
+          name: cleanTitle,
+          username: session?.username || 'guest',
+        })
+        await syncMemberToClassroom({
+          roomCode: cleanCode,
+          session,
+          stats,
+        })
+        await loadRoomRoster(cleanCode)
+        setStatusMsg(`Joined classroom "${cleanCode}" and synced live.`)
+        return
+      } catch {
+        setStatusMsg(`Joined classroom "${cleanCode}" offline (sync will retry online).`)
+        return
+      }
+    }
+
     setStatusMsg(`Joined classroom "${cleanCode}" offline.`)
   }
 
@@ -140,7 +214,9 @@ export default function StreaksBadgesSection({
                 <Trophy className="h-5 w-5 text-amber" /> Top Weekly Leadership Rewards
               </CardTitle>
               <CardDescription>
-                Cohort standings ({currentWeekKey}) — finish in the top 3 to unlock weekly rewards.
+                {roomMembers.length > 0 && selectedRoomCode
+                  ? `Live cohort standings for ${selectedRoomCode} (${currentWeekKey}).`
+                  : `Cohort standings (${currentWeekKey}) — finish in the top 3 to unlock weekly rewards.`}
               </CardDescription>
             </div>
             <Button
@@ -195,12 +271,28 @@ export default function StreaksBadgesSection({
 
       <Card className="p-7">
         <CardHeader className="mb-5">
-          <CardTitle className="flex items-center gap-2 text-xl">
-            <Users className="h-5 w-5 text-amber" /> Classroom Spaces
-          </CardTitle>
-          <CardDescription>
-            Join or create a class room code to group shared packs, Q&amp;A threads, and cohort streaks.
-          </CardDescription>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <CardTitle className="flex items-center gap-2 text-xl">
+                <Users className="h-5 w-5 text-amber" /> Classroom Spaces
+              </CardTitle>
+              <CardDescription>
+                Join or create a class room code to group shared packs, Q&amp;A threads, and cohort streaks.
+              </CardDescription>
+            </div>
+            {selectedRoomCode && isSupabaseEnabled() && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={loadingMembers}
+                onClick={() => loadRoomRoster(selectedRoomCode)}
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${loadingMembers ? 'animate-spin' : ''}`} />
+                Refresh roster
+              </Button>
+            )}
+          </div>
         </CardHeader>
 
         <form onSubmit={handleCreateOrJoinClass} className="mb-4 grid gap-2.5 sm:grid-cols-3">
@@ -233,18 +325,35 @@ export default function StreaksBadgesSection({
           <p className="text-xs text-muted">No classrooms joined yet.</p>
         ) : (
           <div className="grid gap-3 sm:grid-cols-2">
-            {classrooms.map((room) => (
-              <div
-                key={room.code}
-                className="rounded-xl border border-white/10 bg-navy/55 p-4 text-xs"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-surface">{room.title}</span>
-                  <Badge variant="outline">{room.code}</Badge>
-                </div>
-                <p className="mt-1 text-muted">Offline roster cached • Ready for Q&amp;A sync</p>
-              </div>
-            ))}
+            {classrooms.map((room) => {
+              const isActive = selectedRoomCode === room.code
+              return (
+                <button
+                  key={room.code}
+                  type="button"
+                  onClick={() => setSelectedRoomCode(room.code)}
+                  className={`cursor-pointer rounded-xl border p-4 text-left text-xs transition ${
+                    isActive
+                      ? 'border-amber/60 bg-amber/10'
+                      : 'border-white/10 bg-navy/55 hover:border-white/25'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-surface">{room.title}</span>
+                    <Badge variant={isActive ? 'amber' : 'outline'}>{room.code}</Badge>
+                  </div>
+                  <p className="mt-1 text-muted">
+                    {isSupabaseEnabled()
+                      ? isActive && loadingMembers
+                        ? 'Syncing live roster…'
+                        : isActive && roomMembers.length > 0
+                          ? `${roomMembers.length} member(s) synced live`
+                          : 'Click to sync live cohort roster'
+                      : 'Offline roster cached • Ready for Q&A sync'}
+                  </p>
+                </button>
+              )
+            })}
           </div>
         )}
       </Card>

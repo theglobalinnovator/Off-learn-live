@@ -2,13 +2,6 @@ import { Trophy, Flame, BookOpen, Bot, CheckCircle2 } from 'lucide-react'
 import { Card, CardHeader, CardTitle, CardDescription } from './ui/card'
 import { Badge } from './ui/badge'
 
-const SIMULATED_PEERS = [
-  { id: 'peer-1', name: 'Sefinat B.', level: '300L', streakDays: 9, points: 420, volumeDocs: 7, volumeCbt: 5 },
-  { id: 'peer-2', name: 'Abdulmalik S.', level: '300L', streakDays: 6, points: 310, volumeDocs: 5, volumeCbt: 4 },
-  { id: 'peer-3', name: 'Maryam A.', level: '300L', streakDays: 4, points: 235, volumeDocs: 4, volumeCbt: 3 },
-  { id: 'peer-4', name: 'Qhudus W.', level: '300L', streakDays: 2, points: 140, volumeDocs: 2, volumeCbt: 2 },
-]
-
 export default function LeaderboardCard({ session, stats = {}, docsCount = 0 }) {
   const myName = session?.name || session?.username || 'You'
   const myEntry = {
@@ -22,9 +15,7 @@ export default function LeaderboardCard({ session, stats = {}, docsCount = 0 }) 
     isMe: true,
   }
 
-  const rows = [...SIMULATED_PEERS, myEntry].sort(
-    (a, b) => b.points - a.points || b.streakDays - a.streakDays
-  )
+  const rows = [myEntry]
 
   const aiVolume = stats.aiQuestionsCount || 0
   const reviewedCount = stats.reviewedCount || 0
@@ -39,10 +30,10 @@ export default function LeaderboardCard({ session, stats = {}, docsCount = 0 }) 
               Class Leaderboard &amp; Study Volume
             </CardTitle>
             <CardDescription>
-              Local streak &amp; volume tracking (synced with peers when online).
+              Local streak &amp; volume tracking (synced with peers when you join a classroom).
             </CardDescription>
           </div>
-          <Badge variant="amber">Live demo</Badge>
+          <Badge variant="outline">Local profile</Badge>
         </div>
       </CardHeader>
 

@@ -25,6 +25,11 @@ import {
   ChevronUp,
   Layers,
   Plus,
+  Sparkles,
+  Copy,
+  Check,
+  Link2,
+  X,
 } from 'lucide-react'
 import DashboardSidebar from '../components/DashboardSidebar'
 import TopicAnalyticsChart from '../components/TopicAnalyticsChart'
@@ -58,6 +63,20 @@ import {
   matchDocsForCourse,
   buildDynamicWrittenPrompts,
 } from '../lib/docQuizHelpers'
+import {
+  generateShareCode,
+  decodeCbtPayload,
+  buildCbtShareUrl,
+  saveSharedCbtLocally,
+  lookupSharedCbtLocally,
+} from '../lib/cbtShare'
+import { isSupabaseEnabled } from '../lib/supabase'
+import {
+  publishSharedCbt,
+  fetchSharedCbtByCode,
+  upsertClassroom,
+  syncMemberToClassroom,
+} from '../lib/classroomSync'
 
 const WRITTEN_PROMPTS = [
   {
@@ -172,6 +191,45 @@ function scoreWrittenDraft(draft, keywords = []) {
   return { score, matched }
 }
 
+function buildLocalQuestionsFromText(sourceText, topic, count) {
+  const sentences = String(sourceText || '')
+    .replace(/\s+/g, ' ')
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 35 && s.length <= 220)
+
+  const candidates = sentences.slice(0, count)
+  if (!candidates.length) return []
+
+  return candidates.map((sentence, idx) => {
+    const words = sentence
+      .replace(/[^a-zA-Z0-9\s-]/g, '')
+      .split(/\s+/)
+      .filter((w) => w.length >= 5)
+    const targetWord = words[Math.floor(words.length / 2)] || topic || 'key concept'
+    const maskedPrompt = sentence.replace(
+      new RegExp(`\\b${targetWord}\\b`, 'i'),
+      '________'
+    )
+    const distractors = [
+      'None of the above',
+      'Insufficient data in source',
+      'Inverse of the stated condition',
+    ]
+    const options = [targetWord, ...distractors].slice(0, 4)
+    return {
+      id: `ai-q-${Date.now()}-${idx + 1}`,
+      prompt:
+        maskedPrompt === sentence
+          ? `Based on "${topic}", which term fits: ${sentence}`
+          : maskedPrompt,
+      options,
+      answerIndex: 0,
+      savedExplanation: `Extracted from source: ${sentence}`,
+    }
+  })
+}
+
 async function clearRagStoreSafe() {
   if (typeof docStore.clearStoredDocuments === 'function') {
     await docStore.clearStoredDocuments()
@@ -211,15 +269,25 @@ export default function Dashboard({
     role: session?.role || 'Student',
   }))
 
-  const [selectedCourseId] = useState(DEFAULT_COURSES[0].id)
   const [activeCustomCbtId, setActiveCustomCbtId] = useState(null)
   const [cbtDurationSeconds, setCbtDurationSeconds] = useState(CBT_TIME_OPTIONS[0].seconds)
+
+  const [aiLaunchOpen, setAiLaunchOpen] = useState(false)
+  const [aiLaunchSourceKey, setAiLaunchSourceKey] = useState('')
+  const [aiLaunchName, setAiLaunchName] = useState('')
+  const [aiLaunchCourseTag, setAiLaunchCourseTag] = useState('')
+  const [aiLaunchCount, setAiLaunchCount] = useState(10)
+  const [aiLaunchDurationSeconds, setAiLaunchDurationSeconds] = useState(10 * 60)
+  const [aiGeneratingCbt, setAiGeneratingCbt] = useState(false)
+
   const [cbtBuilderOpen, setCbtBuilderOpen] = useState(false)
   const [cbtTitle, setCbtTitle] = useState('')
-  const [cbtTopic, setCbtTopic] = useState('Custom Practice')
+  const [cbtTopic, setCbtTopic] = useState('')
   const [cbtQuestionCount, setCbtQuestionCount] = useState(3)
   const [cbtDraftQuestions, setCbtDraftQuestions] = useState(() => createDraftQuestions(3))
   const [cbtBuilderMsg, setCbtBuilderMsg] = useState('')
+  const [importCodeOrLink, setImportCodeOrLink] = useState('')
+  const [copiedKey, setCopiedKey] = useState('')
 
   const [answers] = useState({})
   const [submitted, setSubmitted] = useState(false)
@@ -235,11 +303,9 @@ export default function Dashboard({
     material: null,
   })
 
-  // Written course quiz state
   const [writtenDrafts, setWrittenDrafts] = useState({})
   const [writtenResults, setWrittenResults] = useState({})
 
-  // Weekly mistake remediation quiz state
   const [remediationActive, setRemediationActive] = useState(false)
   const [remediationAnswers, setRemediationAnswers] = useState({})
   const [remediationSubmitted, setRemediationSubmitted] = useState(false)
@@ -438,13 +504,16 @@ export default function Dashboard({
     [customCbts, activeCustomCbtId]
   )
 
-  const baseCourse = useMemo(
-    () => DEFAULT_COURSES.find((c) => c.id === selectedCourseId) || DEFAULT_COURSES[0],
-    [selectedCourseId]
-  )
+  useEffect(() => {
+    if (customCbts.length > 0 && !activeCustomCbtId) {
+      setActiveCustomCbtId(customCbts[0].id)
+    }
+  }, [customCbts, activeCustomCbtId])
 
   const activeCbtCourse = useMemo(() => {
-    if (!activeCustomCbt) return baseCourse
+    if (!activeCustomCbt) {
+      return { id: 'empty-cbt', title: 'No CBT created yet', topics: [] }
+    }
     return {
       id: activeCustomCbt.id,
       title: activeCustomCbt.title,
@@ -456,7 +525,7 @@ export default function Dashboard({
         },
       ],
     }
-  }, [activeCustomCbt, baseCourse])
+  }, [activeCustomCbt])
 
   const allQuestions = useMemo(
     () =>
@@ -465,6 +534,313 @@ export default function Dashboard({
       ),
     [activeCbtCourse]
   )
+
+  const uploadedMaterials = useMemo(() => {
+    const fileItems = (docs || []).map((d) => ({
+      id: d.id,
+      kind: 'doc',
+      title: d.name || 'Uploaded document',
+      course: d.course || 'General',
+      meta: `${formatBytes(d.size)}${d.reviewed ? ' • Reviewed' : ''}`,
+      excerpt: (d.textPreview || '').replace(/\s+/g, ' ').trim(),
+      raw: d,
+    }))
+    const noteItems = (stats.sources || []).map((s) => ({
+      id: s.id,
+      kind: 'note',
+      title: s.title || 'Saved note',
+      course: s.course || 'General',
+      meta: `Saved note${s.reviewed ? ' • Reviewed' : ''}`,
+      excerpt: (s.body || '').replace(/\s+/g, ' ').trim(),
+      raw: s,
+    }))
+    return [...fileItems, ...noteItems]
+  }, [docs, stats.sources])
+
+  useEffect(() => {
+    if (!aiLaunchSourceKey && uploadedMaterials.length > 0) {
+      const first = uploadedMaterials[0]
+      setAiLaunchSourceKey(`${first.kind}-${first.id}`)
+    }
+  }, [uploadedMaterials, aiLaunchSourceKey])
+
+  function importSharedCbtObject(shared, sourceLabel = 'shared link') {
+    if (!shared || !Array.isArray(shared.questions) || shared.questions.length === 0) {
+      setCbtBuilderMsg('Could not import CBT: invalid or empty share payload.')
+      return
+    }
+    const shareCode = shared.shareCode || generateShareCode()
+    const normalized = {
+      id: shared.id || `shared-${Date.now()}`,
+      shareCode,
+      title: shared.title || 'Shared CBT',
+      topic: shared.topic || 'Shared Practice',
+      durationSeconds: Number(shared.durationSeconds) || cbtDurationSeconds,
+      questions: shared.questions,
+      createdAt: new Date().toLocaleDateString(),
+    }
+    saveSharedCbtLocally(normalized)
+    setStats((prev) => {
+      const existing = prev.customCbts || []
+      if (existing.some((c) => c.shareCode === shareCode)) return prev
+      return { ...prev, customCbts: [normalized, ...existing] }
+    })
+    setActiveCustomCbtId(normalized.id)
+    setCbtDurationSeconds(normalized.durationSeconds)
+    setCbtBuilderMsg(`Imported "${normalized.title}" (${shareCode}) from ${sourceLabel}.`)
+  }
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const params = new URLSearchParams(window.location.search)
+    const token = params.get('cbt')
+    const code = params.get('code')
+    if (token) {
+      const decoded = decodeCbtPayload(token)
+      if (decoded) {
+        importSharedCbtObject(decoded, 'URL')
+        return
+      }
+    }
+    if (code) {
+      const found = lookupSharedCbtLocally(code)
+      if (found) {
+        importSharedCbtObject(found, `code ${code}`)
+      } else if (isOnline && isSupabaseEnabled()) {
+        fetchSharedCbtByCode(code)
+          .then((remoteCbt) => {
+            if (remoteCbt) importSharedCbtObject(remoteCbt, `code ${code}`)
+          })
+          .catch(() => {})
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  function handleImportCodeOrLink(e) {
+    e.preventDefault()
+    const raw = importCodeOrLink.trim()
+    if (!raw) return
+
+    try {
+      const url = new URL(raw)
+      const token = url.searchParams.get('cbt')
+      const codeParam = url.searchParams.get('code')
+      if (token) {
+        const decoded = decodeCbtPayload(token)
+        if (decoded) {
+          importSharedCbtObject(decoded, 'link')
+          setImportCodeOrLink('')
+          return
+        }
+      }
+      if (codeParam) {
+        const found = lookupSharedCbtLocally(codeParam)
+        if (found) {
+          importSharedCbtObject(found, `code ${codeParam}`)
+          setImportCodeOrLink('')
+          return
+        }
+        if (isOnline && isSupabaseEnabled()) {
+          fetchSharedCbtByCode(codeParam)
+            .then((remoteCbt) => {
+              if (remoteCbt) {
+                importSharedCbtObject(remoteCbt, `code ${codeParam}`)
+                setImportCodeOrLink('')
+              } else {
+                setCbtBuilderMsg(
+                  'Code not found. Check the code or ask the sender for the full share link.'
+                )
+              }
+            })
+            .catch(() => setCbtBuilderMsg('Could not reach Supabase right now.'))
+          return
+        }
+      }
+    } catch {
+      // Short code
+    }
+
+    const foundByCode = lookupSharedCbtLocally(raw)
+    if (foundByCode) {
+      importSharedCbtObject(foundByCode, `code ${raw.toUpperCase()}`)
+      setImportCodeOrLink('')
+      return
+    }
+
+    if (isOnline && isSupabaseEnabled()) {
+      fetchSharedCbtByCode(raw)
+        .then((remoteCbt) => {
+          if (remoteCbt) {
+            importSharedCbtObject(remoteCbt, `code ${raw.toUpperCase()}`)
+            setImportCodeOrLink('')
+          } else {
+            setCbtBuilderMsg(
+              'Code not found. Check the code or ask the sender for the full share link.'
+            )
+          }
+        })
+        .catch(() =>
+          setCbtBuilderMsg('Could not reach Supabase right now. Try the full share link.')
+        )
+      return
+    }
+
+    setCbtBuilderMsg(
+      'Code not found on this device. Ask the sender for the full share link so the CBT payload travels in the URL.'
+    )
+  }
+
+  async function handleCopyShare(cbt, kind) {
+    const code = cbt.shareCode || generateShareCode()
+    const withCode = { ...cbt, shareCode: code }
+    saveSharedCbtLocally(withCode)
+    if (isOnline && isSupabaseEnabled()) {
+      publishSharedCbt(withCode, { username }).catch(() => {})
+    }
+    setStats((prev) => ({
+      ...prev,
+      customCbts: (prev.customCbts || []).map((item) =>
+        item.id === cbt.id ? withCode : item
+      ),
+    }))
+    const value = kind === 'link' ? buildCbtShareUrl(withCode) : code
+    try {
+      await navigator.clipboard?.writeText(value)
+      setCopiedKey(`${cbt.id}-${kind}`)
+      setTimeout(() => setCopiedKey(''), 2000)
+    } catch {
+      setCbtBuilderMsg(value)
+    }
+  }
+
+  async function generateQuestionsForCbt({ materialKey, title, topic, count }) {
+    const safeCount = Math.max(1, Math.min(30, Number(count) || 5))
+    const topicLabel = (topic || title || 'Course Practice').trim()
+    const selectedMat = uploadedMaterials.find(
+      (m) => `${m.kind}-${m.id}` === materialKey
+    )
+
+    const matchedRag = selectedMat
+      ? ragDocs.find(
+          (r) =>
+            r.id === selectedMat.id ||
+            (r.name && r.name.toLowerCase() === selectedMat.title.toLowerCase())
+        )
+      : null
+
+    const ragChunks =
+      matchedRag && typeof docStore.retrieveRelevantChunks === 'function'
+        ? docStore.retrieveRelevantChunks([matchedRag], topicLabel, 8).map(chunkToText)
+        : []
+
+    const sourceText = (
+      selectedMat?.excerpt ||
+      ragChunks.join('\n\n') ||
+      uploadedMaterials.map((m) => m.excerpt).filter(Boolean).join('\n\n')
+    ).slice(0, 4000)
+
+    const endpoint = import.meta.env?.VITE_AI_CBT_ENDPOINT
+    if (endpoint && isOnline) {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          topic: topicLabel,
+          title: (title || '').trim(),
+          fileName: selectedMat?.title || '',
+          count: safeCount,
+          sourceText,
+        }),
+      })
+      if (res.ok) {
+        const data = await res.json()
+        const generated = Array.isArray(data?.questions) ? data.questions : []
+        if (generated.length > 0) {
+          return {
+            questions: generated.slice(0, safeCount).map((q, idx) => ({
+              id: `ai-q-${Date.now()}-${idx + 1}`,
+              prompt: q.prompt || `Question ${idx + 1}`,
+              options:
+                Array.isArray(q.options) && q.options.length === 4
+                  ? q.options
+                  : ['Option A', 'Option B', 'Option C', 'Option D'],
+              answerIndex: Math.max(0, Math.min(3, Number(q.answerIndex) || 0)),
+              savedExplanation: q.savedExplanation || '',
+            })),
+            selectedMat,
+          }
+        }
+      }
+    }
+
+    const fallbackQuestions = buildLocalQuestionsFromText(sourceText, topicLabel, safeCount)
+    return { questions: fallbackQuestions, selectedMat }
+  }
+
+  async function handleLaunchAiCbt(e) {
+    e.preventDefault()
+    const count = Math.max(1, Math.min(30, Number(aiLaunchCount) || 5))
+    const selectedMat = uploadedMaterials.find(
+      (m) => `${m.kind}-${m.id}` === aiLaunchSourceKey
+    )
+    const cleanTitle =
+      aiLaunchName.trim() ||
+      (selectedMat ? `${selectedMat.title} CBT` : `AI CBT (${count}Q)`)
+    const cleanCourseTag = aiLaunchCourseTag.trim() || selectedMat?.course || 'General'
+    const durationSec = Math.max(60, Number(aiLaunchDurationSeconds) || 600)
+
+    setAiGeneratingCbt(true)
+    setCbtBuilderMsg('')
+
+    try {
+      const { questions } = await generateQuestionsForCbt({
+        materialKey: aiLaunchSourceKey,
+        title: cleanTitle,
+        topic: cleanCourseTag,
+        count,
+      })
+
+      if (!questions.length) {
+        setCbtBuilderMsg(
+          selectedMat?.kind === 'doc'
+            ? `"${selectedMat.title}" has no extracted text in local storage yet. Connect VITE_AI_CBT_ENDPOINT or save a note in Uploads & Notes.`
+            : 'No source text found yet. Upload a note/document in Uploads, Notes & Codes or connect VITE_AI_CBT_ENDPOINT.'
+        )
+        return
+      }
+
+      const shareCode = generateShareCode()
+      const newCbt = {
+        id: `ai-cbt-${Date.now()}`,
+        shareCode,
+        title: cleanTitle,
+        topic: cleanCourseTag,
+        durationSeconds: durationSec,
+        questions,
+        createdAt: new Date().toLocaleDateString(),
+      }
+
+      saveSharedCbtLocally(newCbt)
+      if (isOnline && isSupabaseEnabled()) {
+        publishSharedCbt(newCbt, { username }).catch(() => {})
+      }
+
+      setStats((prev) => ({
+        ...prev,
+        customCbts: [newCbt, ...(prev.customCbts || [])],
+      }))
+      setActiveCustomCbtId(newCbt.id)
+      setCbtDurationSeconds(durationSec)
+      setAiLaunchOpen(false)
+      setCbtBuilderMsg(`Ready • Share code: ${shareCode}`)
+      setCbtFocusOpen(true)
+    } catch {
+      setCbtBuilderMsg('AI CBT generation failed. Try again or use Create CBT.')
+    } finally {
+      setAiGeneratingCbt(false)
+    }
+  }
 
   function handleChangeQuestionCount(rawCount) {
     const safeCount = Math.max(1, Math.min(30, Number(rawCount) || 1))
@@ -497,13 +873,20 @@ export default function Dashboard({
       }
     })
 
+    const shareCode = generateShareCode()
     const newCbt = {
       id: `custom-cbt-${Date.now()}`,
+      shareCode,
       title: cleanTitle,
       topic: cbtTopic.trim() || 'Custom Practice',
       durationSeconds: cbtDurationSeconds,
       questions: normalizedQuestions,
       createdAt: new Date().toLocaleDateString(),
+    }
+
+    saveSharedCbtLocally(newCbt)
+    if (isOnline && isSupabaseEnabled()) {
+      publishSharedCbt(newCbt, { username }).catch(() => {})
     }
 
     setStats((prev) => ({
@@ -513,30 +896,10 @@ export default function Dashboard({
     setActiveCustomCbtId(newCbt.id)
     setCbtBuilderOpen(false)
     setCbtTitle('')
-    setCbtBuilderMsg(`Saved "${cleanTitle}" (${normalizedQuestions.length} questions).`)
+    setCbtBuilderMsg(
+      `Saved "${cleanTitle}" (${normalizedQuestions.length}Q) • Share code: ${shareCode}`
+    )
   }
-
-  const uploadedMaterials = useMemo(() => {
-    const fileItems = (docs || []).map((d) => ({
-      id: d.id,
-      kind: 'doc',
-      title: d.name || 'Uploaded document',
-      course: d.course || 'General',
-      meta: `${formatBytes(d.size)}${d.reviewed ? ' • Reviewed' : ''}`,
-      excerpt: (d.textPreview || '').replace(/\s+/g, ' ').trim(),
-      raw: d,
-    }))
-    const noteItems = (stats.sources || []).map((s) => ({
-      id: s.id,
-      kind: 'note',
-      title: s.title || 'Saved note',
-      course: s.course || 'General',
-      meta: `Saved note${s.reviewed ? ' • Reviewed' : ''}`,
-      excerpt: (s.body || '').replace(/\s+/g, ' ').trim(),
-      raw: s,
-    }))
-    return [...fileItems, ...noteItems]
-  }, [docs, stats.sources])
 
   const hasCourseTaggedDocs = useMemo(
     () =>
@@ -603,11 +966,7 @@ export default function Dashboard({
       : []
 
     const ragPool =
-      pinnedRag.length > 0
-        ? pinnedRag
-        : matchedRag.length > 0
-          ? matchedRag
-          : []
+      pinnedRag.length > 0 ? pinnedRag : matchedRag.length > 0 ? matchedRag : []
 
     let excerpts = []
     if (typeof docStore.retrieveRelevantChunks === 'function' && ragPool.length > 0) {
@@ -910,7 +1269,9 @@ export default function Dashboard({
       delete updated.kind
       const nextDocs = await saveUserDocument(username, updated)
       setDocs(nextDocs)
-      setViewerItem((prev) => (prev?.id === target.id ? { ...prev, reviewed: nextReviewed } : prev))
+      setViewerItem((prev) =>
+        prev?.id === target.id ? { ...prev, reviewed: nextReviewed } : prev
+      )
       if (nextReviewed) {
         setStats((prev) => ({
           ...applyDailyStreak(prev),
@@ -928,7 +1289,9 @@ export default function Dashboard({
         s.id === target.id ? { ...s, reviewed: !s.reviewed } : s
       ),
     }))
-    setViewerItem((prev) => (prev?.id === target.id ? { ...prev, reviewed: !target.reviewed } : prev))
+    setViewerItem((prev) =>
+      prev?.id === target.id ? { ...prev, reviewed: !target.reviewed } : prev
+    )
     if (!target.reviewed) {
       setStats((prev) => ({
         ...applyDailyStreak(prev),
@@ -942,7 +1305,10 @@ export default function Dashboard({
   function handleQueueQuestion(e) {
     e.preventDefault()
     if (!questionDraft.trim()) return
-    const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    const nowTime = new Date().toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+    })
     const item = {
       id: `q-${Date.now()}`,
       text: questionDraft.trim(),
@@ -963,7 +1329,10 @@ export default function Dashboard({
 
   function flushOutbox() {
     if (!isOnline) return
-    const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    const nowTime = new Date().toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+    })
     setStats((prev) => {
       const nextOutbox = (prev.outbox || []).map((item) => {
         if (item.status.includes('Queued')) {
@@ -1017,126 +1386,95 @@ export default function Dashboard({
       />
 
       <div className="min-w-0 flex-1 space-y-8 scroll-mt-24">
+        {/* Home & Metrics: streak/welcome banner, 4 metric cards, and the topic analytics graph */}
         {section === 'overview' && (
-          <div className="flex flex-wrap items-center justify-between gap-6 rounded-3xl border border-white/10 bg-navy-soft/75 p-7 scroll-mt-24 lg:p-8">
-            <div className="max-w-2xl">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <Badge variant="amber">
-                  {session?.level || '300L'} • {session?.role || 'Student'}
-                </Badge>
-                <Badge variant={isOnline ? 'green' : 'amber'}>
-                  <WifiOff className="h-3.5 w-3.5" />
-                  {isOnline ? 'Online (cache ready)' : 'Offline mode'}
-                </Badge>
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-6 rounded-3xl border border-white/10 bg-navy-soft/75 p-7 scroll-mt-24 lg:p-8">
+              <div className="max-w-2xl">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <Badge variant="amber">
+                    {session?.level || '300L'} • {session?.role || 'Student'}
+                  </Badge>
+                  <Badge variant={isOnline ? 'green' : 'amber'}>
+                    <WifiOff className="h-3.5 w-3.5" />
+                    {isOnline ? 'Online (cache ready)' : 'Offline mode'}
+                  </Badge>
+                </div>
+                <h1 className="mt-3 text-3xl font-bold text-surface lg:text-4xl">
+                  Welcome back, {session?.name || session?.username || 'Student'}
+                </h1>
+                <p className="mt-2 text-sm leading-relaxed text-muted">
+                  Your study streak, key metrics, and topic mastery at a glance. Open a section on the left for materials, timed CBT, or rooms.
+                </p>
               </div>
-              <h1 className="mt-3 text-3xl font-bold text-surface lg:text-4xl">
-                Welcome back, {session?.name || session?.username || 'Student'}
-              </h1>
-              <p className="mt-2 text-sm leading-relaxed text-muted">
-                Your uploaded notes and PDFs anchor explanations first; starter CBT banks stay tucked below for practice.
-              </p>
+              <div className="flex flex-wrap gap-3">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="lg"
+                  onClick={() => openAi('Study Assistant', '', 'ollama-cached', '', docs[0] || null)}
+                >
+                  <Bot className="h-4 w-4" /> Ask AI
+                </Button>
+                <Button
+                  type="button"
+                  size="lg"
+                  disabled={allQuestions.length === 0}
+                  onClick={() => setCbtFocusOpen(true)}
+                >
+                  <Timer className="h-4 w-4" /> Start Timed CBT
+                </Button>
+              </div>
             </div>
-            <div className="flex flex-wrap gap-3">
-              <Button
-                type="button"
-                variant="outline"
-                size="lg"
-                onClick={() => openAi(baseCourse?.title || 'Engineering', '', 'ollama-cached', '', docs[0] || null)}
-              >
-                <Bot className="h-4 w-4" /> Ask AI
-              </Button>
-              <Button type="button" size="lg" onClick={() => setCbtFocusOpen(true)}>
-                <Timer className="h-4 w-4" /> Start Timed CBT
-              </Button>
-            </div>
-          </div>
-        )}
 
-        {section === 'overview' && (
-          <section className="grid gap-6 sm:grid-cols-2 xl:grid-cols-4">
-            <Card className="p-6">
-              <div className="flex items-center justify-between text-amber">
-                <span className="text-xs font-semibold uppercase tracking-wider">Streak</span>
-                <Flame className="h-4 w-4" />
-              </div>
-              <p className="mt-3 font-display text-4xl font-bold text-surface">
-                {stats.streakDays}d
-              </p>
-              <p className="mt-1.5 text-xs text-muted">Best: {stats.bestStreak} days</p>
-            </Card>
+            <section className="grid gap-6 sm:grid-cols-2 xl:grid-cols-4">
+              <Card className="p-6">
+                <div className="flex items-center justify-between text-amber">
+                  <span className="text-xs font-semibold uppercase tracking-wider">Study Streak</span>
+                  <Flame className="h-4 w-4" />
+                </div>
+                <p className="mt-3 font-display text-4xl font-bold text-surface">
+                  {stats.streakDays}d
+                </p>
+                <p className="mt-1.5 text-xs text-muted">Best: {stats.bestStreak} days</p>
+              </Card>
 
-            <Card className="p-6">
-              <div className="flex items-center justify-between text-green">
-                <span className="text-xs font-semibold uppercase tracking-wider">Avg CBT Score</span>
-                <BarChart3 className="h-4 w-4" />
-              </div>
-              <p className="mt-3 font-display text-4xl font-bold text-surface">{avgScore}%</p>
-              <p className="mt-1.5 text-xs text-muted">{stats.attempts.length} attempts logged</p>
-            </Card>
+              <Card className="p-6">
+                <div className="flex items-center justify-between text-green">
+                  <span className="text-xs font-semibold uppercase tracking-wider">Avg CBT Score</span>
+                  <BarChart3 className="h-4 w-4" />
+                </div>
+                <p className="mt-3 font-display text-4xl font-bold text-surface">{avgScore}%</p>
+                <p className="mt-1.5 text-xs text-muted">{stats.attempts.length} attempts logged</p>
+              </Card>
 
-            <Card className="p-6">
-              <div className="flex items-center justify-between text-amber">
-                <span className="text-xs font-semibold uppercase tracking-wider">Points</span>
-                <Award className="h-4 w-4" />
-              </div>
-              <p className="mt-3 font-display text-4xl font-bold text-surface">{stats.points}</p>
-              <p className="mt-1.5 text-xs text-muted">Synced on leaderboard below</p>
-            </Card>
+              <Card className="p-6">
+                <div className="flex items-center justify-between text-amber">
+                  <span className="text-xs font-semibold uppercase tracking-wider">XP Points</span>
+                  <Award className="h-4 w-4" />
+                </div>
+                <p className="mt-3 font-display text-4xl font-bold text-surface">{stats.points}</p>
+                <p className="mt-1.5 text-xs text-muted">See ranks in Streaks, Rooms &amp; Ranks</p>
+              </Card>
 
-            <Card className="p-6">
-              <div className="flex items-center justify-between text-coral">
-                <span className="text-xs font-semibold uppercase tracking-wider">Study Logged</span>
-                <Calendar className="h-4 w-4" />
-              </div>
-              <p className="mt-3 font-display text-4xl font-bold text-surface">
-                {stats.studyMinutesTotal || 0}m
-              </p>
-              <p className="mt-1.5 text-xs text-muted">
-                {completedTopicCount} topics finished • Exam: {stats.examDate}
-              </p>
-            </Card>
-          </section>
-        )}
+              <Card className="p-6">
+                <div className="flex items-center justify-between text-coral">
+                  <span className="text-xs font-semibold uppercase tracking-wider">Study Time</span>
+                  <Calendar className="h-4 w-4" />
+                </div>
+                <p className="mt-3 font-display text-4xl font-bold text-surface">
+                  {stats.studyMinutesTotal || 0}m
+                </p>
+                <p className="mt-1.5 text-xs text-muted">
+                  {completedTopicCount} topics finished • Exam: {stats.examDate}
+                </p>
+              </Card>
+            </section>
 
-        {section === 'overview' && (
-          <section className="grid gap-6 xl:grid-cols-12">
-            <div className="xl:col-span-7">
+            <section>
               <TopicAnalyticsChart topicAccuracy={stats.topicAccuracy} />
-            </div>
-
-            <Card className="p-7 xl:col-span-5">
-              <CardHeader className="mb-5">
-                <CardTitle className="text-xl">Achievements &amp; Badges</CardTitle>
-                <CardDescription>Earned offline on this device.</CardDescription>
-              </CardHeader>
-              <div className="space-y-3.5">
-                {badges.map((b) => (
-                  <div
-                    key={b.id}
-                    className={`flex items-start justify-between gap-4 rounded-2xl border p-4 ${
-                      b.unlocked
-                        ? 'border-green/35 bg-green/10'
-                        : 'border-white/10 bg-navy/45 opacity-75'
-                    }`}
-                  >
-                    <div>
-                      <p className="text-sm font-bold text-surface">{b.title}</p>
-                      <p className="mt-0.5 text-xs text-muted">{b.desc}</p>
-                    </div>
-                    {b.unlocked ? (
-                      <CheckCircle2 className="h-4 w-4 shrink-0 text-green" />
-                    ) : (
-                      <Lock className="h-4 w-4 shrink-0 text-muted" />
-                    )}
-                  </div>
-                ))}
-              </div>
-            </Card>
-          </section>
-        )}
-
-        {section === 'overview' && (
-          <LeaderboardCard session={session} stats={stats} docsCount={docs.length} />
+            </section>
+          </>
         )}
 
         {(section === 'badges' || section === 'streaks') && (
@@ -1145,13 +1483,28 @@ export default function Dashboard({
             stats={stats}
             badges={badges}
             docsCount={docs.length}
-            onJoinClassroom={(room) =>
+            onJoinClassroom={(room) => {
               setStats((prev) => {
                 const existing = prev.classrooms || []
                 if (existing.some((r) => r.code === room.code)) return prev
                 return { ...prev, classrooms: [room, ...existing] }
               })
-            }
+              if (isOnline && isSupabaseEnabled()) {
+                upsertClassroom({
+                  code: room.code,
+                  name: room.title || room.code,
+                  username,
+                })
+                  .then(() =>
+                    syncMemberToClassroom({
+                      roomCode: room.code,
+                      session,
+                      stats,
+                    })
+                  )
+                  .catch(() => {})
+              }
+            }}
             onClaimReward={({ weekKey, bonusPoints }) =>
               setStats((prev) => ({
                 ...prev,
@@ -1188,7 +1541,7 @@ export default function Dashboard({
             <CardHeader className="mb-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <CardTitle className="text-xl">Account Details</CardTitle>
+                  <CardTitle className="text-xl">Profile &amp; Account</CardTitle>
                   <CardDescription>
                     Manage your local OffLearn profile and session on this device.
                   </CardDescription>
@@ -1229,7 +1582,6 @@ export default function Dashboard({
                       onChange={(e) =>
                         setAccountDraft((prev) => ({ ...prev, name: e.target.value }))
                       }
-                      placeholder="e.g. Isaac"
                       className="w-full rounded-xl border border-white/15 bg-navy px-4 py-2.5 text-sm text-surface"
                     />
                   </label>
@@ -1241,7 +1593,6 @@ export default function Dashboard({
                       onChange={(e) =>
                         setAccountDraft((prev) => ({ ...prev, username: e.target.value }))
                       }
-                      placeholder="e.g. isaac"
                       className="w-full rounded-xl border border-white/15 bg-navy px-4 py-2.5 text-sm text-surface"
                     />
                   </label>
@@ -1253,7 +1604,6 @@ export default function Dashboard({
                       onChange={(e) =>
                         setAccountDraft((prev) => ({ ...prev, level: e.target.value }))
                       }
-                      placeholder="e.g. 300L"
                       className="w-full rounded-xl border border-white/15 bg-navy px-4 py-2.5 text-sm text-surface"
                     />
                   </label>
@@ -1265,12 +1615,10 @@ export default function Dashboard({
                       onChange={(e) =>
                         setAccountDraft((prev) => ({ ...prev, role: e.target.value }))
                       }
-                      placeholder="e.g. Student"
                       className="w-full rounded-xl border border-white/15 bg-navy px-4 py-2.5 text-sm text-surface"
                     />
                   </label>
                 </div>
-
                 <div className="flex flex-wrap gap-3">
                   <Button type="submit" size="sm">
                     Save changes
@@ -1279,15 +1627,7 @@ export default function Dashboard({
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() => {
-                      setAccountDraft({
-                        name: session?.name || '',
-                        username: session?.username || '',
-                        level: session?.level || '300L',
-                        role: session?.role || 'Student',
-                      })
-                      setEditingAccount(false)
-                    }}
+                    onClick={() => setEditingAccount(false)}
                   >
                     Discard
                   </Button>
@@ -1307,18 +1647,6 @@ export default function Dashboard({
                     {session?.username || 'guest'}
                   </p>
                 </div>
-                <div className="rounded-2xl border border-white/10 bg-navy/55 p-4 text-xs">
-                  <p className="text-muted">Saved Notes &amp; Docs</p>
-                  <p className="mt-1 text-sm font-bold text-surface">
-                    {docs.length} PDF/file{docs.length === 1 ? '' : 's'} • {(stats.sources || []).length} note{(stats.sources || []).length === 1 ? '' : 's'}
-                  </p>
-                </div>
-                <div className="rounded-2xl border border-white/10 bg-navy/55 p-4 text-xs">
-                  <p className="text-muted">Current Streak</p>
-                  <p className="mt-1 text-sm font-bold text-surface">
-                    {stats.streakDays || 0} day{stats.streakDays === 1 ? '' : 's'}
-                  </p>
-                </div>
               </div>
             )}
 
@@ -1330,336 +1658,225 @@ export default function Dashboard({
           </Card>
         )}
 
-        {section === 'overview' && (
-          <Card className="p-7">
-            <CardHeader className="mb-5">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <CardTitle className="text-xl">
-                    Weekly Mistake Check &amp; Remediation Quiz
-                  </CardTitle>
-                  <CardDescription>
-                    Missed CBT items are logged here so you can test whether you actually learned them.
-                  </CardDescription>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Badge variant={unresolvedMistakes.length ? 'coral' : 'green'}>
-                    {unresolvedMistakes.length} unresolved
+        {section === 'courses' && (
+          <>
+            <Card className="p-7">
+              <CardHeader className="mb-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <CardTitle className="text-xl">Uploaded Files, Notes &amp; Explanations</CardTitle>
+                    <CardDescription>
+                      Open any uploaded PDF, text file, or note—or ask AI to explain it.
+                    </CardDescription>
+                  </div>
+                  <Badge variant={uploadedMaterials.length ? 'green' : 'outline'}>
+                    {uploadedMaterials.length} uploaded
                   </Badge>
-                  {unresolvedMistakes.length > 0 && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={() => {
-                        setRemediationAnswers({})
-                        setRemediationSubmitted(false)
-                        setRemediationActive(true)
-                      }}
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" /> Generate mistake quiz
-                    </Button>
-                  )}
                 </div>
-              </div>
-            </CardHeader>
+              </CardHeader>
 
-            {unresolvedMistakes.length === 0 ? (
-              <p className="text-xs text-muted">
-                No unresolved mistakes right now. Complete a CBT with a missed question to populate this queue.
-              </p>
-            ) : !remediationActive ? (
-              <div className="grid gap-3 sm:grid-cols-2">
-                {unresolvedMistakes.slice(0, 4).map((m) => (
-                  <div
-                    key={m.id}
-                    className="rounded-xl border border-coral/25 bg-navy/55 p-4 text-xs"
-                  >
-                    <p className="font-semibold text-coral">{m.topicTitle}</p>
-                    <p className="mt-1 font-semibold text-surface">{m.prompt}</p>
-                    <p className="mt-1 text-muted">Logged: {m.missedAt || 'This week'}</p>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {unresolvedMistakes.map((m, idx) => (
-                  <div
-                    key={m.id}
-                    className="rounded-2xl border border-white/10 bg-navy/60 p-4 text-xs"
-                  >
-                    <p className="font-semibold text-amber">
-                      {idx + 1}. {m.topicTitle}
-                    </p>
-                    <p className="mt-1 text-sm font-semibold text-surface">{m.prompt}</p>
-                    <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                      {(m.options || []).map((opt, optIdx) => (
-                        <button
-                          key={`${m.id}-${optIdx}`}
-                          type="button"
-                          onClick={() =>
-                            setRemediationAnswers((prev) => ({ ...prev, [m.id]: optIdx }))
-                          }
-                          className={`cursor-pointer rounded-xl border px-3.5 py-2 text-left font-semibold ${
-                            remediationAnswers[m.id] === optIdx
-                              ? 'border-amber bg-amber/15 text-amber'
-                              : 'border-white/10 bg-navy/80 text-surface/85'
-                          }`}
-                        >
-                          {opt}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-                <div className="flex flex-wrap gap-2">
-                  <Button type="button" size="sm" onClick={handleSubmitRemediation}>
-                    Check &amp; clear learned mistakes
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setRemediationActive(false)}
-                  >
-                    Close
-                  </Button>
+              {uploadedMaterials.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-white/15 bg-navy/40 p-6 text-xs text-muted">
+                  No documents or notes uploaded yet. Add lecture files in{' '}
+                  <strong className="text-surface">Uploads, Notes &amp; Codes</strong>.
                 </div>
-                {remediationSubmitted && (
-                  <p className="text-xs font-semibold text-green">
-                    Remediation graded—correctly answered items are now marked resolved.
-                  </p>
+              ) : (
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  {uploadedMaterials.map((item) => {
+                    const ragMatch = ragDocs.find((r) => r.name === item.title)
+                    const noText = item.kind === 'doc' && ragMatch && !ragMatch.hasSelectableText
+                    return (
+                      <div
+                        key={`${item.kind}-${item.id}`}
+                        className="flex flex-col justify-between gap-4 rounded-2xl border border-white/10 bg-navy/55 p-5"
+                      >
+                        <div>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <Badge variant={item.kind === 'doc' ? 'amber' : 'green'}>
+                              {item.course}
+                            </Badge>
+                            <span className="text-[11px] text-muted">
+                              {item.meta}
+                              {noText ? ' • scanned' : ''}
+                            </span>
+                          </div>
+                          <h3 className="mt-3 text-base font-bold text-surface">{item.title}</h3>
+                          {item.excerpt && (
+                            <p className="mt-1.5 line-clamp-2 text-xs text-muted">
+                              {item.excerpt}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap gap-2">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setViewerItem({ ...item.raw, kind: item.kind })}
+                          >
+                            <Eye className="h-3.5 w-3.5" /> Open
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            onClick={() =>
+                              openAi(
+                                `Explain: ${item.title}`,
+                                item.excerpt || '',
+                                'uploaded-doc',
+                                item.id,
+                                item.raw
+                              )
+                            }
+                          >
+                            <Bot className="h-3.5 w-3.5" /> Explain
+                          </Button>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+
+              <div className="mt-6 border-t border-white/10 pt-5">
+                <button
+                  type="button"
+                  onClick={() => setSampleBanksOpen((o) => !o)}
+                  className="flex w-full cursor-pointer items-center justify-between rounded-2xl border border-white/10 bg-navy/45 px-4 py-3 text-left text-xs font-semibold text-muted transition hover:border-white/20 hover:text-surface"
+                >
+                  <span className="flex items-center gap-2">
+                    <Layers className="h-4 w-4 text-amber" />
+                    Starter Practice Banks (Sample CBT — not from your uploads)
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    {DEFAULT_COURSES.length} banks
+                    {sampleBanksOpen ? (
+                      <ChevronUp className="h-4 w-4" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4" />
+                    )}
+                  </span>
+                </button>
+
+                {sampleBanksOpen && (
+                  <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    {DEFAULT_COURSES.map((c) => {
+                      const qCount = (c.topics || []).reduce(
+                        (sum, t) => sum + (t.questions?.length || 0),
+                        0
+                      )
+                      const matchedDocs = matchDocsForCourse(ragDocs, c.title)
+                      const topExcerpts =
+                        matchedDocs.length > 0 &&
+                        typeof docStore.retrieveRelevantChunks === 'function'
+                          ? docStore.retrieveRelevantChunks(matchedDocs, c.title, 1)
+                          : []
+                      return (
+                        <Link
+                          key={c.id}
+                          to={`/dashboard/courses/${c.id}`}
+                          state={{
+                            course: c,
+                            matchedDocs,
+                            preloadedExcerpts: topExcerpts,
+                          }}
+                          className="group rounded-2xl border border-white/10 bg-navy/40 p-5 transition hover:border-amber/40 hover:bg-navy/70"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <Badge variant="outline">Sample bank</Badge>
+                            <ArrowUpRight className="h-4 w-4 text-muted transition group-hover:text-amber" />
+                          </div>
+                          <h3 className="mt-3 text-base font-bold text-surface">{c.title}</h3>
+                          <p className="mt-1 text-xs text-muted">
+                            {qCount} starter questions • {c.topics?.length || 0} topics
+                          </p>
+                        </Link>
+                      )
+                    })}
+                  </div>
                 )}
               </div>
-            )}
-          </Card>
-        )}
+            </Card>
 
-        {(section === 'overview' || section === 'courses') && (
-          <Card className="p-7">
-            <CardHeader className="mb-5">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <CardTitle className="text-xl">Your Uploaded Materials &amp; Saved Q&amp;A</CardTitle>
-                  <CardDescription>
-                    Built strictly from files and notes you uploaded—open any item or ask AI to explain it.
-                  </CardDescription>
-                </div>
-                <Badge variant={uploadedMaterials.length ? 'green' : 'outline'}>
-                  {uploadedMaterials.length} uploaded
-                </Badge>
-              </div>
-            </CardHeader>
+            <Card className="p-7">
+              <CardHeader className="mb-5">
+                <CardTitle className="flex items-center gap-2 text-xl">
+                  <PenLine className="h-5 w-5 text-amber" />
+                  Written Answer Drills
+                </CardTitle>
+                <CardDescription>
+                  Practice short-answer questions and get instant rubric or AI feedback.
+                </CardDescription>
+              </CardHeader>
+              <div className="space-y-4">
+                {writtenPrompts.map((item) => {
+                  const res = writtenResults[item.id]
+                  const matchedDocs = matchDocsForCourse(ragDocs, item.course)
+                  const matchedUserDoc =
+                    docs.find((d) => matchedDocs.some((m) => m.name === d.name)) || null
+                  const safePreview = chunkToText(item.modelAnswer)
 
-            {uploadedMaterials.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-white/15 bg-navy/40 p-6 text-xs text-muted">
-                No documents or notes uploaded yet. Add your lecture PDFs or notes in{' '}
-                <strong className="text-surface">Sources &amp; Class Pack</strong> below to generate explanations here.
-              </div>
-            ) : (
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {uploadedMaterials.map((item) => {
-                  const ragMatch = ragDocs.find((r) => r.name === item.title)
-                  const noText = item.kind === 'doc' && ragMatch && !ragMatch.hasSelectableText
                   return (
                     <div
-                      key={`${item.kind}-${item.id}`}
-                      className="flex flex-col justify-between gap-4 rounded-2xl border border-white/10 bg-navy/55 p-5"
+                      key={item.id}
+                      className="space-y-3 rounded-2xl border border-white/10 bg-navy/55 p-5 text-xs"
                     >
-                      <div>
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <Badge variant={item.kind === 'doc' ? 'amber' : 'green'}>
-                            {item.course}
-                          </Badge>
-                          <span className="text-[11px] text-muted">
-                            {item.meta}
-                            {noText ? ' • scanned' : ''}
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-amber">
+                            {item.course} • {item.topic}
                           </span>
+                          <Badge variant={item.isDynamic ? 'green' : 'outline'}>
+                            {item.isDynamic ? `From upload: ${item.sourceRef}` : 'Sample prompt'}
+                          </Badge>
                         </div>
-                        <h3 className="mt-3 text-base font-bold text-surface">{item.title}</h3>
-                        {item.excerpt && (
-                          <p className="mt-1.5 line-clamp-2 text-xs text-muted">
-                            {item.excerpt}
-                          </p>
+                        {res && (
+                          <Badge variant={res.score >= 65 ? 'green' : 'amber'}>
+                            Rubric match: {res.score}%
+                          </Badge>
                         )}
                       </div>
-
+                      <p className="text-sm font-semibold text-surface">{item.prompt}</p>
+                      <textarea
+                        rows={3}
+                        value={writtenDrafts[item.id] || ''}
+                        onChange={(e) =>
+                          setWrittenDrafts((prev) => ({ ...prev, [item.id]: e.target.value }))
+                        }
+                        placeholder="Write your explanation here..."
+                        className="w-full rounded-xl border border-white/15 bg-navy px-4 py-2.5 text-xs text-surface"
+                      />
                       <div className="flex flex-wrap gap-2">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={() => setViewerItem({ ...item.raw, kind: item.kind })}
-                        >
-                          <Eye className="h-3.5 w-3.5" /> Open
+                        <Button type="button" size="sm" onClick={() => handleGradeWritten(item)}>
+                          Grade written answer
                         </Button>
                         <Button
                           type="button"
                           size="sm"
+                          variant="outline"
                           onClick={() =>
                             openAi(
-                              `Explain: ${item.title}`,
-                              item.excerpt || '',
-                              'uploaded-doc',
+                              item.prompt,
+                              safePreview,
+                              'written-quiz',
                               item.id,
-                              item.raw
+                              matchedUserDoc
                             )
                           }
                         >
-                          <Bot className="h-3.5 w-3.5" /> Explain
+                          <Bot className="h-3.5 w-3.5" /> Ask AI feedback
                         </Button>
                       </div>
                     </div>
                   )
                 })}
               </div>
-            )}
-
-            <div className="mt-6 border-t border-white/10 pt-5">
-              <button
-                type="button"
-                onClick={() => setSampleBanksOpen((o) => !o)}
-                className="flex w-full cursor-pointer items-center justify-between rounded-2xl border border-white/10 bg-navy/45 px-4 py-3 text-left text-xs font-semibold text-muted transition hover:border-white/20 hover:text-surface"
-              >
-                <span className="flex items-center gap-2">
-                  <Layers className="h-4 w-4 text-amber" />
-                  Starter Practice Banks (Sample CBT — not from your uploads)
-                </span>
-                <span className="flex items-center gap-1.5">
-                  {DEFAULT_COURSES.length} banks
-                  {sampleBanksOpen ? (
-                    <ChevronUp className="h-4 w-4" />
-                  ) : (
-                    <ChevronDown className="h-4 w-4" />
-                  )}
-                </span>
-              </button>
-
-              {sampleBanksOpen && (
-                <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                  {DEFAULT_COURSES.map((c) => {
-                    const qCount = (c.topics || []).reduce(
-                      (sum, t) => sum + (t.questions?.length || 0),
-                      0
-                    )
-                    const matchedDocs = matchDocsForCourse(ragDocs, c.title)
-                    const topExcerpts =
-                      matchedDocs.length > 0 && typeof docStore.retrieveRelevantChunks === 'function'
-                        ? docStore.retrieveRelevantChunks(matchedDocs, c.title, 1)
-                        : []
-                    return (
-                      <Link
-                        key={c.id}
-                        to={`/dashboard/courses/${c.id}`}
-                        state={{
-                          course: c,
-                          matchedDocs,
-                          preloadedExcerpts: topExcerpts,
-                        }}
-                        className="group rounded-2xl border border-white/10 bg-navy/40 p-5 transition hover:border-amber/40 hover:bg-navy/70"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <Badge variant="outline">Sample bank</Badge>
-                          <ArrowUpRight className="h-4 w-4 text-muted transition group-hover:text-amber" />
-                        </div>
-                        <h3 className="mt-3 text-base font-bold text-surface">{c.title}</h3>
-                        <p className="mt-1 text-xs text-muted">
-                          {qCount} starter questions • {c.topics?.length || 0} topics
-                        </p>
-                      </Link>
-                    )
-                  })}
-                </div>
-              )}
-            </div>
-          </Card>
+            </Card>
+          </>
         )}
 
-        {(section === 'overview' || section === 'courses') && (
-          <Card className="p-7">
-            <CardHeader className="mb-5">
-              <CardTitle className="flex items-center gap-2 text-xl">
-                <PenLine className="h-5 w-5 text-amber" />
-                Written Course Quiz (Free-Response)
-              </CardTitle>
-              <CardDescription>
-                Uses your course-tagged indexed docs when available, with sample prompts as starter drills.
-              </CardDescription>
-            </CardHeader>
-            <div className="space-y-4">
-              {writtenPrompts.map((item) => {
-                const res = writtenResults[item.id]
-                const matchedDocs = matchDocsForCourse(ragDocs, item.course)
-                const matchedUserDoc =
-                  docs.find((d) => matchedDocs.some((m) => m.name === d.name)) || null
-                const safePreview = chunkToText(item.modelAnswer)
-
-                return (
-                  <div
-                    key={item.id}
-                    className="space-y-3 rounded-2xl border border-white/10 bg-navy/55 p-5 text-xs"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-semibold text-amber">
-                          {item.course} • {item.topic}
-                        </span>
-                        <Badge variant={item.isDynamic ? 'green' : 'outline'}>
-                          {item.isDynamic ? `From upload: ${item.sourceRef}` : 'Sample prompt'}
-                        </Badge>
-                      </div>
-                      {res && (
-                        <Badge variant={res.score >= 65 ? 'green' : 'amber'}>
-                          Rubric match: {res.score}%
-                        </Badge>
-                      )}
-                    </div>
-                    <p className="text-sm font-semibold text-surface">{item.prompt}</p>
-                    <textarea
-                      rows={3}
-                      value={writtenDrafts[item.id] || ''}
-                      onChange={(e) =>
-                        setWrittenDrafts((prev) => ({ ...prev, [item.id]: e.target.value }))
-                      }
-                      placeholder="Write your explanation here..."
-                      className="w-full rounded-xl border border-white/15 bg-navy px-4 py-2.5 text-xs text-surface"
-                    />
-                    <div className="flex flex-wrap gap-2">
-                      <Button type="button" size="sm" onClick={() => handleGradeWritten(item)}>
-                        Grade written answer
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() =>
-                          openAi(
-                            item.prompt,
-                            safePreview,
-                            'written-quiz',
-                            item.id,
-                            matchedUserDoc
-                          )
-                        }
-                      >
-                        <Bot className="h-3.5 w-3.5" /> Ask AI feedback
-                      </Button>
-                    </div>
-                    {res && (
-                      <div className="rounded-xl border border-green/25 bg-green/10 p-3 text-surface/90">
-                        <p className="font-semibold text-green">
-                          Matched terms: {res.matched.length ? res.matched.join(', ') : 'none yet'}
-                        </p>
-                        <p className="mt-1 text-muted">Reference key: {safePreview}</p>
-                      </div>
-                    )}
-                  </div>
-                )
-              })}
-            </div>
-          </Card>
-        )}
-
-        {(section === 'overview' || section === 'cbt') && (
+        {section === 'cbt' && (
           <Card className="p-7">
             <CardHeader className="mb-5">
               <div className="flex flex-wrap items-center justify-between gap-4">
@@ -1668,7 +1885,7 @@ export default function Dashboard({
                     Timed CBT — {activeCbtCourse?.title || 'Custom CBT'}
                   </CardTitle>
                   <CardDescription>
-                    Create your own CBT, set the question count, pick an available time, and launch full-screen.
+                    Generate an AI test, build one manually, share a code/link, or import one.
                   </CardDescription>
                 </div>
                 <div className="flex flex-wrap items-center gap-2.5">
@@ -1687,8 +1904,21 @@ export default function Dashboard({
                   <Button
                     type="button"
                     size="sm"
+                    onClick={() => {
+                      setCbtBuilderOpen(false)
+                      setAiLaunchOpen((v) => !v)
+                    }}
+                  >
+                    <Sparkles className="h-3.5 w-3.5" /> AI CBT
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
                     variant="outline"
-                    onClick={() => setCbtBuilderOpen((v) => !v)}
+                    onClick={() => {
+                      setAiLaunchOpen(false)
+                      setCbtBuilderOpen((v) => !v)
+                    }}
                   >
                     <Plus className="h-3.5 w-3.5" />
                     {cbtBuilderOpen ? 'Close builder' : 'Create CBT'}
@@ -1696,7 +1926,13 @@ export default function Dashboard({
                   <Badge variant="coral">
                     <Timer className="h-3.5 w-3.5" /> {mins}:{secs}
                   </Badge>
-                  <Button type="button" size="sm" onClick={() => setCbtFocusOpen(true)}>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={allQuestions.length === 0}
+                    onClick={() => setCbtFocusOpen(true)}
+                  >
                     Start test
                   </Button>
                 </div>
@@ -1709,33 +1945,189 @@ export default function Dashboard({
               </p>
             )}
 
-            {customCbts.length > 0 && (
-              <div className="mb-4 flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setActiveCustomCbtId(null)}
-                  className={`cursor-pointer rounded-xl border px-3 py-1.5 text-xs font-semibold ${
-                    !activeCustomCbtId
-                      ? 'border-amber bg-amber/15 text-amber'
-                      : 'border-white/15 bg-navy/55 text-muted hover:text-surface'
-                  }`}
-                >
-                  Starter Bank ({baseCourse?.title})
-                </button>
-                {customCbts.map((cbt) => (
+            {aiLaunchOpen && (
+              <form
+                onSubmit={handleLaunchAiCbt}
+                className="mb-5 space-y-4 rounded-2xl border border-amber/35 bg-navy/70 p-5 text-xs"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-bold text-surface">Generate &amp; Start AI CBT</p>
+                    <p className="text-[11px] text-muted">
+                      Generates questions, creates a share code, and opens the timed CBT screen immediately.
+                    </p>
+                  </div>
                   <button
-                    key={cbt.id}
                     type="button"
-                    onClick={() => setActiveCustomCbtId(cbt.id)}
-                    className={`cursor-pointer rounded-xl border px-3 py-1.5 text-xs font-semibold ${
-                      activeCustomCbtId === cbt.id
-                        ? 'border-amber bg-amber/15 text-amber'
-                        : 'border-white/15 bg-navy/55 text-muted hover:text-surface'
-                    }`}
+                    onClick={() => setAiLaunchOpen(false)}
+                    className="cursor-pointer rounded-lg p-1.5 text-muted hover:bg-white/10 hover:text-surface"
                   >
-                    {cbt.title} ({cbt.questions?.length || 0}Q)
+                    <X className="h-4 w-4" />
                   </button>
-                ))}
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                  <label className="space-y-1">
+                    <span className="text-muted">Material</span>
+                    <select
+                      value={aiLaunchSourceKey}
+                      onChange={(e) => setAiLaunchSourceKey(e.target.value)}
+                      className="w-full rounded-xl border border-white/15 bg-navy px-3 py-2.5 text-surface"
+                    >
+                      <option value="">All uploaded materials</option>
+                      {uploadedMaterials.map((m) => (
+                        <option key={`${m.kind}-${m.id}`} value={`${m.kind}-${m.id}`}>
+                          {m.title} ({m.course})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="space-y-1">
+                    <span className="text-muted">CBT name</span>
+                    <input
+                      type="text"
+                      value={aiLaunchName}
+                      onChange={(e) => setAiLaunchName(e.target.value)}
+                      placeholder="e.g. Lecture 4 Quiz"
+                      className="w-full rounded-xl border border-white/15 bg-navy px-3 py-2.5 text-surface"
+                    />
+                  </label>
+
+                  <label className="space-y-1">
+                    <span className="text-muted">Course tag</span>
+                    <input
+                      type="text"
+                      value={aiLaunchCourseTag}
+                      onChange={(e) => setAiLaunchCourseTag(e.target.value)}
+                      placeholder="e.g. BME 301"
+                      className="w-full rounded-xl border border-white/15 bg-navy px-3 py-2.5 text-surface"
+                    />
+                  </label>
+
+                  <label className="space-y-1">
+                    <span className="text-muted">No. of questions</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={30}
+                      value={aiLaunchCount}
+                      onChange={(e) => setAiLaunchCount(e.target.value)}
+                      className="w-full rounded-xl border border-white/15 bg-navy px-3 py-2.5 text-surface"
+                    />
+                  </label>
+
+                  <label className="space-y-1">
+                    <span className="text-muted">Duration</span>
+                    <select
+                      value={aiLaunchDurationSeconds}
+                      onChange={(e) => setAiLaunchDurationSeconds(Number(e.target.value))}
+                      className="w-full rounded-xl border border-white/15 bg-navy px-3 py-2.5 text-surface"
+                    >
+                      {CBT_TIME_OPTIONS.map((opt) => (
+                        <option key={opt.seconds} value={opt.seconds}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap justify-end gap-2.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setAiLaunchOpen(false)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button type="submit" size="sm" disabled={aiGeneratingCbt}>
+                    <Sparkles className="h-3.5 w-3.5" />
+                    {aiGeneratingCbt ? 'Generating & starting...' : 'Generate CBT with AI'}
+                  </Button>
+                </div>
+              </form>
+            )}
+
+            <form onSubmit={handleImportCodeOrLink} className="mb-4 flex flex-wrap gap-2.5">
+              <input
+                type="text"
+                value={importCodeOrLink}
+                onChange={(e) => setImportCodeOrLink(e.target.value)}
+                placeholder="Paste a shared CBT link or code (e.g. OFF-BM8K4Q)..."
+                className="min-w-0 flex-1 rounded-xl border border-white/15 bg-navy px-4 py-2.5 text-xs text-surface"
+              />
+              <Button type="submit" size="sm" variant="outline">
+                <Link2 className="h-3.5 w-3.5" /> Import CBT
+              </Button>
+            </form>
+
+            {customCbts.length > 0 && (
+              <div className="mb-5 space-y-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  {customCbts.map((cbt) => (
+                    <button
+                      key={cbt.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveCustomCbtId(cbt.id)
+                        if (cbt.durationSeconds) setCbtDurationSeconds(cbt.durationSeconds)
+                      }}
+                      className={`cursor-pointer rounded-xl border px-3 py-1.5 text-xs font-semibold ${
+                        activeCustomCbtId === cbt.id
+                          ? 'border-amber bg-amber/15 text-amber'
+                          : 'border-white/15 bg-navy/55 text-muted hover:text-surface'
+                      }`}
+                    >
+                      {cbt.title} ({cbt.questions?.length || 0}Q)
+                    </button>
+                  ))}
+                </div>
+
+                {activeCustomCbt && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-navy/50 px-4 py-3 text-xs">
+                    <div>
+                      <span className="text-muted">Share Code: </span>
+                      <strong className="font-mono text-amber">
+                        {activeCustomCbt.shareCode || 'Pending save'}
+                      </strong>
+                      <span className="ml-2 text-[11px] text-muted">
+                        {isSupabaseEnabled()
+                          ? '(Synced to Supabase — works across devices)'
+                          : '(Share the link for cross-device access)'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => handleCopyShare(activeCustomCbt, 'code')}
+                      >
+                        {copiedKey === `${activeCustomCbt.id}-code` ? (
+                          <Check className="h-3.5 w-3.5 text-green" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                        Copy code
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => handleCopyShare(activeCustomCbt, 'link')}
+                      >
+                        {copiedKey === `${activeCustomCbt.id}-link` ? (
+                          <Check className="h-3.5 w-3.5 text-green" />
+                        ) : (
+                          <Link2 className="h-3.5 w-3.5" />
+                        )}
+                        Copy share link
+                      </Button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -1852,7 +2244,7 @@ export default function Dashboard({
 
                 <div className="flex flex-wrap gap-2.5">
                   <Button type="submit" size="sm">
-                    Save &amp; select CBT
+                    Save &amp; generate share code
                   </Button>
                   <Button
                     type="button"
@@ -1864,49 +2256,159 @@ export default function Dashboard({
                   </Button>
                 </div>
               </form>
-            ) : (
+            ) : allQuestions.length > 0 ? (
               <p className="text-xs text-muted">
                 {allQuestions.length} questions ready in {activeCbtCourse?.title} • Timer set to{' '}
                 {Math.round(cbtDurationSeconds / 60)} min.
+              </p>
+            ) : (
+              <p className="text-xs text-muted">
+                No CBT created yet. Click <strong>AI CBT</strong> to generate and start immediately, or paste a shared code/link above.
               </p>
             )}
           </Card>
         )}
 
-        {(section === 'overview' || section === 'plan') && (
-          <StudyPlannerCard
-            uploadedMaterials={uploadedMaterials}
-            ragDocs={ragDocs}
-            topicAccuracy={stats.topicAccuracy || {}}
-            completedTopics={stats.completedTopics || {}}
-            examDate={stats.examDate}
-            onChangeExamDate={(val) =>
-              setStats((prev) => ({ ...prev, examDate: val }))
-            }
-            schedule={stats.schedule || []}
-            onUpdateSchedule={(nextSchedule) =>
-              setStats((prev) => ({ ...prev, schedule: nextSchedule }))
-            }
-            onStartFocusSession={({ topic, minutes, sourceTitle, material }) =>
-              setStudyFocus({
-                open: true,
-                topic,
-                minutes: minutes || 60,
-                sourceTitle: sourceTitle || '',
-                material: material || null,
-              })
-            }
-            onCompleteSession={logStudySession}
-          />
+        {section === 'plan' && (
+          <>
+            <StudyPlannerCard
+              uploadedMaterials={uploadedMaterials}
+              ragDocs={ragDocs}
+              topicAccuracy={stats.topicAccuracy || {}}
+              completedTopics={stats.completedTopics || {}}
+              examDate={stats.examDate}
+              onChangeExamDate={(val) =>
+                setStats((prev) => ({ ...prev, examDate: val }))
+              }
+              schedule={stats.schedule || []}
+              onUpdateSchedule={(nextSchedule) =>
+                setStats((prev) => ({ ...prev, schedule: nextSchedule }))
+              }
+              onStartFocusSession={({ topic, minutes, sourceTitle, material }) =>
+                setStudyFocus({
+                  open: true,
+                  topic,
+                  minutes: minutes || 60,
+                  sourceTitle: sourceTitle || '',
+                  material: material || null,
+                })
+              }
+              onCompleteSession={logStudySession}
+            />
+
+            <Card className="p-7">
+              <CardHeader className="mb-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <CardTitle className="text-xl">
+                      Missed Questions &amp; Retry Quiz
+                    </CardTitle>
+                    <CardDescription>
+                      Questions you missed in CBT so you can re-test and clear them.
+                    </CardDescription>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Badge variant={unresolvedMistakes.length ? 'coral' : 'green'}>
+                      {unresolvedMistakes.length} unresolved
+                    </Badge>
+                    {unresolvedMistakes.length > 0 && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => {
+                          setRemediationAnswers({})
+                          setRemediationSubmitted(false)
+                          setRemediationActive(true)
+                        }}
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" /> Start retry quiz
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </CardHeader>
+
+              {unresolvedMistakes.length === 0 ? (
+                <p className="text-xs text-muted">
+                  No missed questions right now. Complete a CBT with a missed item to populate this queue.
+                </p>
+              ) : !remediationActive ? (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {unresolvedMistakes.slice(0, 4).map((m) => (
+                    <div
+                      key={m.id}
+                      className="rounded-xl border border-coral/25 bg-navy/55 p-4 text-xs"
+                    >
+                      <p className="font-semibold text-coral">{m.topicTitle}</p>
+                      <p className="mt-1 font-semibold text-surface">{m.prompt}</p>
+                      <p className="mt-1 text-muted">Logged: {m.missedAt || 'This week'}</p>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {unresolvedMistakes.map((m, idx) => (
+                    <div
+                      key={m.id}
+                      className="rounded-2xl border border-white/10 bg-navy/60 p-4 text-xs"
+                    >
+                      <p className="font-semibold text-amber">
+                        {idx + 1}. {m.topicTitle}
+                      </p>
+                      <p className="mt-1 text-sm font-semibold text-surface">{m.prompt}</p>
+                      <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                        {(m.options || []).map((opt, optIdx) => (
+                          <button
+                            key={`${m.id}-${optIdx}`}
+                            type="button"
+                            onClick={() =>
+                              setRemediationAnswers((prev) => ({ ...prev, [m.id]: optIdx }))
+                            }
+                            className={`cursor-pointer rounded-xl border px-3.5 py-2 text-left font-semibold ${
+                              remediationAnswers[m.id] === optIdx
+                                ? 'border-amber bg-amber/15 text-amber'
+                                : 'border-white/10 bg-navy/80 text-surface/85'
+                            }`}
+                          >
+                            {opt}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" size="sm" onClick={handleSubmitRemediation}>
+                      Check &amp; clear learned items
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setRemediationActive(false)}
+                    >
+                      Close
+                    </Button>
+                  </div>
+                  {remediationSubmitted && (
+                    <p className="text-xs font-semibold text-green">
+                      Graded—correctly answered items are now marked resolved.
+                    </p>
+                  )}
+                </div>
+              )}
+            </Card>
+
+            <LeaderboardCard session={session} stats={stats} docsCount={docs.length} />
+          </>
         )}
 
-        {(section === 'overview' || section === 'sources') && (
+        {section === 'sources' && (
           <Card className="p-7">
             <CardHeader className="mb-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <CardTitle className="text-xl">
-                    Add Sources, Documents &amp; Class Code (Prototype)
+                    Uploads, Notes &amp; Codes
                   </CardTitle>
                   <CardDescription>
                     Tag notes and files to a course, open them offline, and mark them reviewed.
@@ -2106,12 +2608,12 @@ export default function Dashboard({
           </Card>
         )}
 
-        {(section === 'overview' || section === 'outbox') && (
+        {section === 'outbox' && (
           <Card className="p-7">
             <CardHeader className="mb-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <CardTitle className="text-xl">Student Q&amp;A Outbox</CardTitle>
+                  <CardTitle className="text-xl">Class Questions &amp; Replies</CardTitle>
                   <CardDescription>
                     Draft questions offline; sync when online. Trigger AI intervention on any thread.
                   </CardDescription>
@@ -2123,7 +2625,7 @@ export default function Dashboard({
                   disabled={!isOnline}
                   onClick={flushOutbox}
                 >
-                  <Send className="h-3.5 w-3.5" /> Sync outbox
+                  <Send className="h-3.5 w-3.5" /> Sync questions
                 </Button>
               </div>
             </CardHeader>
@@ -2132,7 +2634,7 @@ export default function Dashboard({
                 type="text"
                 value={questionDraft}
                 onChange={(e) => setQuestionDraft(e.target.value)}
-                placeholder="Ask coursemates a question (saved to outbox offline)..."
+                placeholder="Ask coursemates a question (saved offline until synced)..."
                 className="flex-1 rounded-xl border border-white/15 bg-navy px-4 py-2.5 text-xs text-surface"
               />
               <Button type="submit" size="sm">
@@ -2144,7 +2646,8 @@ export default function Dashboard({
                 <p className="text-xs text-muted">No queued questions yet.</p>
               ) : (
                 (stats.outbox || []).map((item) => {
-                  const isAnswered = item.status === 'Answered' || (item.replies?.length || 0) > 0
+                  const isAnswered =
+                    item.status === 'Answered' || (item.replies?.length || 0) > 0
                   const isQueued = item.status.includes('Queued')
                   return (
                     <div

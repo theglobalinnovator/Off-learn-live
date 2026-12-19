@@ -19,15 +19,15 @@ import {
 import { Button } from './ui/button'
 
 const NAV_ITEMS = [
-  { to: '/dashboard', label: 'Overview', icon: LayoutDashboard, end: true },
-  { to: '/dashboard/courses', label: 'Courses & Saved Q&A', icon: BookOpen },
-  { to: '/dashboard/cbt', label: 'Timed CBT', icon: Timer },
-  { to: '/dashboard/plan', label: 'Weak Topics & Plan', icon: FolderKanban },
-  { to: '/dashboard/badges', label: 'Streaks & Badges', icon: Flame },
-  { to: '/dashboard/board', label: 'AI Board', icon: PenTool },
-  { to: '/dashboard/subscription', label: 'Subscription', icon: Crown },
-  { to: '/dashboard/sources', label: 'Sources & Class Pack', icon: FolderKanban },
-  { to: '/dashboard/outbox', label: 'Q&A Outbox', icon: Inbox, badge: true },
+  { to: '/dashboard', label: 'Home', icon: LayoutDashboard, end: true },
+  { to: '/dashboard/courses', label: 'Study Materials', icon: BookOpen },
+  { to: '/dashboard/cbt', label: 'CBT', icon: Timer },
+  { to: '/dashboard/plan', label: 'Study Planner', icon: FolderKanban },
+  { to: '/dashboard/badges', label: 'Streaks & Achievements', icon: Flame },
+  { to: '/dashboard/board', label: 'AI Tutor', icon: PenTool },
+  { to: '/dashboard/subscription', label: 'Plans & Billing', icon: Crown },
+  { to: '/dashboard/sources', label: 'Uploads', icon: FolderKanban },
+  { to: '/dashboard/outbox', label: 'Class Questions', icon: Inbox, badge: true },
 ]
 
 export default function DashboardSidebar({
@@ -88,7 +88,7 @@ export default function DashboardSidebar({
           {!collapsed && (
             <div className="min-w-0">
               <p className="text-[11px] font-bold uppercase tracking-widest text-amber">
-                Features
+                Sections
               </p>
               <p className="mt-0.5 truncate text-sm font-bold text-surface">
                 {displayName}
@@ -156,7 +156,7 @@ export default function DashboardSidebar({
         >
           <UserCheck className="h-4 w-4 shrink-0 text-amber" />
           {!collapsed && (
-            <span className="truncate">Account ({session?.level || '300L'})</span>
+            <span className="truncate">Profile &amp; Account ({session?.level || '300L'})</span>
           )}
         </Link>
 
