@@ -1,0 +1,30 @@
+{
+  "id": "get301-pack",
+  "code": "GET301-PACK",
+  "courses": [
+    {
+      "id": "circuits",
+      "title": "Circuit Theory",
+      "topics": [
+        {
+          "id": "dc-analysis",
+          "title": "DC Network Analysis",
+          "questions": [
+            {
+              "id": "ct-bonus-1",
+              "prompt": "Thevenin equivalent voltage is measured across:",
+              "options": [
+                "Shorted terminals",
+                "Open terminals",
+                "The load resistor",
+                "Ground only"
+              ],
+              "answerIndex": 1,
+              "savedExplanation": "Vth is the open-circuit voltage across the two terminals after removing the load."
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
