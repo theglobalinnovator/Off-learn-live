@@ -30,6 +30,15 @@ export default function App() {
     navigate('/login')
   }
 
+  function handleUpdateSession(nextSession) {
+    setSession(nextSession)
+    try {
+      localStorage.setItem('offlearn_session', JSON.stringify(nextSession))
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
   return (
     <div className="min-h-screen bg-navy text-surface">
       <header className="sticky top-0 z-30 border-b border-white/10 bg-navy/85 backdrop-blur-md">
@@ -72,11 +81,25 @@ export default function App() {
           />
           <Route
             path="/dashboard"
-            element={<Dashboard session={session} onLogout={handleLogout} section="overview" />}
+            element={
+              <Dashboard
+                session={session}
+                onLogout={handleLogout}
+                onUpdateSession={handleUpdateSession}
+                section="overview"
+              />
+            }
           />
           <Route
             path="/dashboard/courses"
-            element={<Dashboard session={session} onLogout={handleLogout} section="courses" />}
+            element={
+              <Dashboard
+                session={session}
+                onLogout={handleLogout}
+                onUpdateSession={handleUpdateSession}
+                section="courses"
+              />
+            }
           />
           <Route
             path="/dashboard/courses/:courseId"
@@ -84,43 +107,113 @@ export default function App() {
           />
           <Route
             path="/dashboard/cbt"
-            element={<Dashboard session={session} onLogout={handleLogout} section="cbt" />}
+            element={
+              <Dashboard
+                session={session}
+                onLogout={handleLogout}
+                onUpdateSession={handleUpdateSession}
+                section="cbt"
+              />
+            }
           />
           <Route
             path="/dashboard/plan"
-            element={<Dashboard session={session} onLogout={handleLogout} section="plan" />}
+            element={
+              <Dashboard
+                session={session}
+                onLogout={handleLogout}
+                onUpdateSession={handleUpdateSession}
+                section="plan"
+              />
+            }
           />
           <Route
             path="/dashboard/badges"
-            element={<Dashboard session={session} onLogout={handleLogout} section="badges" />}
+            element={
+              <Dashboard
+                session={session}
+                onLogout={handleLogout}
+                onUpdateSession={handleUpdateSession}
+                section="badges"
+              />
+            }
           />
           <Route
             path="/dashboard/streaks"
-            element={<Dashboard session={session} onLogout={handleLogout} section="streaks" />}
+            element={
+              <Dashboard
+                session={session}
+                onLogout={handleLogout}
+                onUpdateSession={handleUpdateSession}
+                section="streaks"
+              />
+            }
           />
           <Route
             path="/dashboard/board"
-            element={<Dashboard session={session} onLogout={handleLogout} section="board" />}
+            element={
+              <Dashboard
+                session={session}
+                onLogout={handleLogout}
+                onUpdateSession={handleUpdateSession}
+                section="board"
+              />
+            }
           />
           <Route
             path="/dashboard/subscription"
-            element={<Dashboard session={session} onLogout={handleLogout} section="subscription" />}
+            element={
+              <Dashboard
+                session={session}
+                onLogout={handleLogout}
+                onUpdateSession={handleUpdateSession}
+                section="subscription"
+              />
+            }
           />
           <Route
             path="/dashboard/billing"
-            element={<Dashboard session={session} onLogout={handleLogout} section="billing" />}
+            element={
+              <Dashboard
+                session={session}
+                onLogout={handleLogout}
+                onUpdateSession={handleUpdateSession}
+                section="billing"
+              />
+            }
           />
           <Route
             path="/dashboard/account"
-            element={<Dashboard session={session} onLogout={handleLogout} section="account" />}
+            element={
+              <Dashboard
+                session={session}
+                onLogout={handleLogout}
+                onUpdateSession={handleUpdateSession}
+                section="account"
+              />
+            }
           />
           <Route
             path="/dashboard/sources"
-            element={<Dashboard session={session} onLogout={handleLogout} section="sources" />}
+            element={
+              <Dashboard
+                session={session}
+                onLogout={handleLogout}
+                onUpdateSession={handleUpdateSession}
+                section="sources"
+              />
+            }
           />
           <Route
             path="/dashboard/outbox"
-            element={<Dashboard session={session} onLogout={handleLogout} section="outbox" />}
+            element={
+              <Dashboard
+                session={session}
+                onLogout={handleLogout}
+                onUpdateSession={handleUpdateSession}
+                section="outbox"
+              />
+            }
           />
           <Route path="*" element={<NotFound />} />
         </Routes>

@@ -187,7 +187,12 @@ async function clearRagStoreSafe() {
   }
 }
 
-export default function Dashboard({ session, onLogout, section = 'overview' }) {
+export default function Dashboard({
+  session,
+  onLogout,
+  onUpdateSession,
+  section = 'overview',
+}) {
   const isOnline = useOnlineStatus()
   const username = session?.username || 'guest'
 
@@ -196,6 +201,15 @@ export default function Dashboard({ session, onLogout, section = 'overview' }) {
   const [docs, setDocs] = useState([])
   const [ragDocs, setRagDocs] = useState([])
   const [sampleBanksOpen, setSampleBanksOpen] = useState(false)
+
+  const [editingAccount, setEditingAccount] = useState(false)
+  const [accountSavedMsg, setAccountSavedMsg] = useState('')
+  const [accountDraft, setAccountDraft] = useState(() => ({
+    name: session?.name || '',
+    username: session?.username || '',
+    level: session?.level || '300L',
+    role: session?.role || 'Student',
+  }))
 
   const [selectedCourseId] = useState(DEFAULT_COURSES[0].id)
   const [activeCustomCbtId, setActiveCustomCbtId] = useState(null)
@@ -255,6 +269,15 @@ export default function Dashboard({ session, onLogout, section = 'overview' }) {
   const [replyDrafts, setReplyDrafts] = useState({})
   const [replyingToId, setReplyingToId] = useState(null)
   const channelRef = useRef(null)
+
+  useEffect(() => {
+    setAccountDraft({
+      name: session?.name || '',
+      username: session?.username || '',
+      level: session?.level || '300L',
+      role: session?.role || 'Student',
+    })
+  }, [session?.name, session?.username, session?.level, session?.role])
 
   useEffect(() => {
     saveUserStats(username, stats)
@@ -352,6 +375,22 @@ export default function Dashboard({ session, onLogout, section = 'overview' }) {
     }, 1000)
     return () => clearInterval(timer)
   })
+
+  function handleSaveAccount(e) {
+    e.preventDefault()
+    const cleanName = accountDraft.name.trim()
+    const cleanUsername = accountDraft.username.trim() || session?.username || 'guest'
+    const nextSession = {
+      ...(session || {}),
+      name: cleanName,
+      username: cleanUsername,
+      level: accountDraft.level.trim() || '300L',
+      role: accountDraft.role.trim() || 'Student',
+    }
+    onUpdateSession?.(nextSession)
+    setEditingAccount(false)
+    setAccountSavedMsg('Account details saved locally.')
+  }
 
   function logStudySession(topic, minsStudied) {
     const safeTopic = (topic || '').trim()
@@ -889,7 +928,7 @@ export default function Dashboard({ session, onLogout, section = 'overview' }) {
         s.id === target.id ? { ...s, reviewed: !s.reviewed } : s
       ),
     }))
-    setViewerItem((prev) => (prev?.id === target.id ? { ...prev, reviewed: !prev.reviewed } : prev))
+    setViewerItem((prev) => (prev?.id === target.id ? { ...prev, reviewed: !target.reviewed } : prev))
     if (!target.reviewed) {
       setStats((prev) => ({
         ...applyDailyStreak(prev),
@@ -1154,38 +1193,134 @@ export default function Dashboard({ session, onLogout, section = 'overview' }) {
                     Manage your local OffLearn profile and session on this device.
                   </CardDescription>
                 </div>
-                <Badge variant="amber">
-                  {session?.level || '300L'} • {session?.role || 'Student'}
-                </Badge>
+                <div className="flex items-center gap-2.5">
+                  <Badge variant="amber">
+                    {session?.level || '300L'} • {session?.role || 'Student'}
+                  </Badge>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setAccountSavedMsg('')
+                      setEditingAccount((v) => !v)
+                    }}
+                  >
+                    {editingAccount ? 'Cancel' : 'Edit profile'}
+                  </Button>
+                </div>
               </div>
             </CardHeader>
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="rounded-2xl border border-white/10 bg-navy/55 p-4 text-xs">
-                <p className="text-muted">Display Name</p>
-                <p className="mt-1 text-sm font-bold text-surface">
-                  {session?.name || session?.username || 'Student'}
-                </p>
+            {accountSavedMsg && (
+              <p className="mb-4 rounded-xl border border-green/30 bg-green/10 px-4 py-2 text-xs font-semibold text-green">
+                {accountSavedMsg}
+              </p>
+            )}
+
+            {editingAccount ? (
+              <form onSubmit={handleSaveAccount} className="space-y-4">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <label className="space-y-1.5 text-xs">
+                    <span className="text-muted">Display Name</span>
+                    <input
+                      type="text"
+                      value={accountDraft.name}
+                      onChange={(e) =>
+                        setAccountDraft((prev) => ({ ...prev, name: e.target.value }))
+                      }
+                      placeholder="e.g. Isaac"
+                      className="w-full rounded-xl border border-white/15 bg-navy px-4 py-2.5 text-sm text-surface"
+                    />
+                  </label>
+                  <label className="space-y-1.5 text-xs">
+                    <span className="text-muted">Username</span>
+                    <input
+                      type="text"
+                      value={accountDraft.username}
+                      onChange={(e) =>
+                        setAccountDraft((prev) => ({ ...prev, username: e.target.value }))
+                      }
+                      placeholder="e.g. isaac"
+                      className="w-full rounded-xl border border-white/15 bg-navy px-4 py-2.5 text-sm text-surface"
+                    />
+                  </label>
+                  <label className="space-y-1.5 text-xs">
+                    <span className="text-muted">Level</span>
+                    <input
+                      type="text"
+                      value={accountDraft.level}
+                      onChange={(e) =>
+                        setAccountDraft((prev) => ({ ...prev, level: e.target.value }))
+                      }
+                      placeholder="e.g. 300L"
+                      className="w-full rounded-xl border border-white/15 bg-navy px-4 py-2.5 text-sm text-surface"
+                    />
+                  </label>
+                  <label className="space-y-1.5 text-xs">
+                    <span className="text-muted">Role</span>
+                    <input
+                      type="text"
+                      value={accountDraft.role}
+                      onChange={(e) =>
+                        setAccountDraft((prev) => ({ ...prev, role: e.target.value }))
+                      }
+                      placeholder="e.g. Student"
+                      className="w-full rounded-xl border border-white/15 bg-navy px-4 py-2.5 text-sm text-surface"
+                    />
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap gap-3">
+                  <Button type="submit" size="sm">
+                    Save changes
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setAccountDraft({
+                        name: session?.name || '',
+                        username: session?.username || '',
+                        level: session?.level || '300L',
+                        role: session?.role || 'Student',
+                      })
+                      setEditingAccount(false)
+                    }}
+                  >
+                    Discard
+                  </Button>
+                </div>
+              </form>
+            ) : (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="rounded-2xl border border-white/10 bg-navy/55 p-4 text-xs">
+                  <p className="text-muted">Display Name</p>
+                  <p className="mt-1 text-sm font-bold text-surface">
+                    {session?.name || session?.username || 'Student'}
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-white/10 bg-navy/55 p-4 text-xs">
+                  <p className="text-muted">Username</p>
+                  <p className="mt-1 text-sm font-bold text-surface">
+                    {session?.username || 'guest'}
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-white/10 bg-navy/55 p-4 text-xs">
+                  <p className="text-muted">Saved Notes &amp; Docs</p>
+                  <p className="mt-1 text-sm font-bold text-surface">
+                    {docs.length} PDF/file{docs.length === 1 ? '' : 's'} • {(stats.sources || []).length} note{(stats.sources || []).length === 1 ? '' : 's'}
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-white/10 bg-navy/55 p-4 text-xs">
+                  <p className="text-muted">Current Streak</p>
+                  <p className="mt-1 text-sm font-bold text-surface">
+                    {stats.streakDays || 0} day{stats.streakDays === 1 ? '' : 's'}
+                  </p>
+                </div>
               </div>
-              <div className="rounded-2xl border border-white/10 bg-navy/55 p-4 text-xs">
-                <p className="text-muted">Username</p>
-                <p className="mt-1 text-sm font-bold text-surface">
-                  {session?.username || 'guest'}
-                </p>
-              </div>
-              <div className="rounded-2xl border border-white/10 bg-navy/55 p-4 text-xs">
-                <p className="text-muted">Saved Notes &amp; Docs</p>
-                <p className="mt-1 text-sm font-bold text-surface">
-                  {docs.length} PDF/file{docs.length === 1 ? '' : 's'} • {(stats.sources || []).length} note{(stats.sources || []).length === 1 ? '' : 's'}
-                </p>
-              </div>
-              <div className="rounded-2xl border border-white/10 bg-navy/55 p-4 text-xs">
-                <p className="text-muted">Current Streak</p>
-                <p className="mt-1 text-sm font-bold text-surface">
-                  {stats.streakDays || 0} day{stats.streakDays === 1 ? '' : 's'}
-                </p>
-              </div>
-            </div>
+            )}
 
             <div className="mt-6 flex flex-wrap gap-3">
               <Button type="button" variant="outline" size="sm" onClick={onLogout}>

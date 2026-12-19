@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { NavLink, Link } from 'react-router-dom'
 import {
   LayoutDashboard,
@@ -38,6 +38,48 @@ export default function DashboardSidebar({
   outboxCount = 0,
 }) {
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [mobileMenuState, setMobileMenuState] = useState('flow') // 'flow' | 'sticky' | 'hidden'
+
+  const mobileAnchorRef = useRef(null)
+  const lastScrollYRef = useRef(0)
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    lastScrollYRef.current = window.scrollY || 0
+
+    function handleScroll() {
+      if (window.innerWidth >= 768) {
+        setMobileMenuState('flow')
+        return
+      }
+
+      const currentY = window.scrollY || 0
+      const prevY = lastScrollYRef.current
+      const anchorTop = mobileAnchorRef.current?.getBoundingClientRect().top ?? 0
+
+      // Return to normal in-flow position once scrolled back near the anchor
+      if (currentY <= 24 || anchorTop >= 68) {
+        setMobileMenuState('flow')
+      } else if (currentY < prevY - 4) {
+        // Scrolling up past the anchor -> dock below the sticky navbar
+        setMobileMenuState('sticky')
+      } else if (currentY > prevY + 6) {
+        // Scrolling down past the anchor -> tuck away
+        setMobileMenuState('hidden')
+      }
+
+      lastScrollYRef.current = currentY
+    }
+
+    window.addEventListener('scroll', handleScroll, { passive: true })
+    window.addEventListener('resize', handleScroll, { passive: true })
+    return () => {
+      window.removeEventListener('scroll', handleScroll)
+      window.removeEventListener('resize', handleScroll)
+    }
+  }, [])
+
+  const displayName = session?.name || session?.username || 'Student'
 
   const content = (
     <div className="flex h-full flex-col justify-between gap-6">
@@ -49,7 +91,7 @@ export default function DashboardSidebar({
                 Features
               </p>
               <p className="mt-0.5 truncate text-sm font-bold text-surface">
-                {session?.name || 'Student'}
+                {displayName}
               </p>
             </div>
           )}
@@ -134,7 +176,8 @@ export default function DashboardSidebar({
 
   return (
     <>
-      <div className="flex items-center justify-between md:hidden">
+      {/* Normal in-flow mobile trigger */}
+      <div ref={mobileAnchorRef} className="flex items-center justify-between md:hidden">
         <button
           type="button"
           onClick={() => setMobileOpen(true)}
@@ -143,6 +186,30 @@ export default function DashboardSidebar({
           <Menu className="h-4 w-4 text-amber" /> Menu
         </button>
       </div>
+
+      {/* Floating sticky bar when scrolling up past the anchor */}
+      {mobileMenuState !== 'flow' && (
+        <div
+          className={`fixed inset-x-0 top-[69px] z-30 flex items-center justify-between border-b border-white/10 bg-navy/95 px-6 py-2.5 backdrop-blur-md transition-all duration-200 md:hidden ${
+            mobileMenuState === 'sticky'
+              ? 'translate-y-0 opacity-100'
+              : 'pointer-events-none -translate-y-full opacity-0'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => setMobileOpen(true)}
+            className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-white/15 bg-navy-soft px-3.5 py-1.5 text-xs font-semibold text-surface"
+          >
+            <Menu className="h-4 w-4 text-amber" /> Menu
+          </button>
+          {outboxCount > 0 && (
+            <span className="rounded-full bg-coral px-2.5 py-0.5 text-[10px] font-bold text-white">
+              {outboxCount} queued
+            </span>
+          )}
+        </div>
+      )}
 
       <aside
         className={`hidden shrink-0 rounded-3xl border border-white/10 bg-navy-soft/85 p-5 md:block ${
