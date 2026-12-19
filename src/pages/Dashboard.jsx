@@ -7,10 +7,8 @@ import {
   Timer,
   FolderPlus,
   Send,
-  CheckCircle2,
   Calendar,
   WifiOff,
-  Lock,
   Bot,
   ArrowUpRight,
   Upload,
@@ -36,6 +34,7 @@ import TopicAnalyticsChart from '../components/TopicAnalyticsChart'
 import LeaderboardCard from '../components/LeaderboardCard'
 import StudyPlannerCard from '../components/StudyPlannerCard'
 import StreaksBadgesSection from '../components/StreaksBadgesSection'
+import ClassroomSpacesCard from '../components/ClassroomSpacesCard'
 import SubscriptionSection from '../components/SubscriptionSection'
 import BoardExplainerPage from '../components/BoardExplainerPage'
 import StudyFocusMode from '../components/StudyFocusMode'
@@ -335,6 +334,29 @@ export default function Dashboard({
   const [replyDrafts, setReplyDrafts] = useState({})
   const [replyingToId, setReplyingToId] = useState(null)
   const channelRef = useRef(null)
+
+  function handleJoinClassroom(room) {
+    setStats((prev) => {
+      const existing = prev.classrooms || []
+      if (existing.some((r) => r.code === room.code)) return prev
+      return { ...prev, classrooms: [room, ...existing] }
+    })
+    if (isOnline && isSupabaseEnabled()) {
+      upsertClassroom({
+        code: room.code,
+        name: room.title || room.code,
+        username,
+      })
+        .then(() =>
+          syncMemberToClassroom({
+            roomCode: room.code,
+            session,
+            stats,
+          })
+        )
+        .catch(() => {})
+    }
+  }
 
   useEffect(() => {
     setAccountDraft({
@@ -1454,7 +1476,7 @@ export default function Dashboard({
                   <Award className="h-4 w-4" />
                 </div>
                 <p className="mt-3 font-display text-4xl font-bold text-surface">{stats.points}</p>
-                <p className="mt-1.5 text-xs text-muted">See ranks in Streaks, Rooms &amp; Ranks</p>
+                <p className="mt-1.5 text-xs text-muted">See ranks in Streaks &amp; Achievements</p>
               </Card>
 
               <Card className="p-6">
@@ -1483,28 +1505,6 @@ export default function Dashboard({
             stats={stats}
             badges={badges}
             docsCount={docs.length}
-            onJoinClassroom={(room) => {
-              setStats((prev) => {
-                const existing = prev.classrooms || []
-                if (existing.some((r) => r.code === room.code)) return prev
-                return { ...prev, classrooms: [room, ...existing] }
-              })
-              if (isOnline && isSupabaseEnabled()) {
-                upsertClassroom({
-                  code: room.code,
-                  name: room.title || room.code,
-                  username,
-                })
-                  .then(() =>
-                    syncMemberToClassroom({
-                      roomCode: room.code,
-                      session,
-                      stats,
-                    })
-                  )
-                  .catch(() => {})
-              }
-            }}
             onClaimReward={({ weekKey, bonusPoints }) =>
               setStats((prev) => ({
                 ...prev,
@@ -2609,135 +2609,142 @@ export default function Dashboard({
         )}
 
         {section === 'outbox' && (
-          <Card className="p-7">
-            <CardHeader className="mb-5">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <CardTitle className="text-xl">Class Questions &amp; Replies</CardTitle>
-                  <CardDescription>
-                    Draft questions offline; sync when online. Trigger AI intervention on any thread.
-                  </CardDescription>
+          <>
+            <Card className="p-7">
+              <CardHeader className="mb-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <CardTitle className="text-xl">Class Questions &amp; Replies</CardTitle>
+                    <CardDescription>
+                      Draft questions offline; sync when online. Trigger AI intervention on any thread.
+                    </CardDescription>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={!isOnline}
+                    onClick={flushOutbox}
+                  >
+                    <Send className="h-3.5 w-3.5" /> Sync questions
+                  </Button>
                 </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={!isOnline}
-                  onClick={flushOutbox}
-                >
-                  <Send className="h-3.5 w-3.5" /> Sync questions
+              </CardHeader>
+              <form onSubmit={handleQueueQuestion} className="mb-4 flex gap-2.5">
+                <input
+                  type="text"
+                  value={questionDraft}
+                  onChange={(e) => setQuestionDraft(e.target.value)}
+                  placeholder="Ask coursemates a question (saved offline until synced)..."
+                  className="flex-1 rounded-xl border border-white/15 bg-navy px-4 py-2.5 text-xs text-surface"
+                />
+                <Button type="submit" size="sm">
+                  Queue
                 </Button>
-              </div>
-            </CardHeader>
-            <form onSubmit={handleQueueQuestion} className="mb-4 flex gap-2.5">
-              <input
-                type="text"
-                value={questionDraft}
-                onChange={(e) => setQuestionDraft(e.target.value)}
-                placeholder="Ask coursemates a question (saved offline until synced)..."
-                className="flex-1 rounded-xl border border-white/15 bg-navy px-4 py-2.5 text-xs text-surface"
-              />
-              <Button type="submit" size="sm">
-                Queue
-              </Button>
-            </form>
-            <div className="space-y-3">
-              {(stats.outbox || []).length === 0 ? (
-                <p className="text-xs text-muted">No queued questions yet.</p>
-              ) : (
-                (stats.outbox || []).map((item) => {
-                  const isAnswered =
-                    item.status === 'Answered' || (item.replies?.length || 0) > 0
-                  const isQueued = item.status.includes('Queued')
-                  return (
-                    <div
-                      key={item.id}
-                      className="rounded-xl border border-white/10 bg-navy/55 p-4 text-xs"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="min-w-0">
-                          <p className="font-semibold text-surface">{item.text}</p>
-                          <p className="mt-0.5 text-[11px] text-muted">
-                            {item.createdAt ? `Drafted ${item.createdAt}` : 'Saved locally'}
-                            {item.sentAt ? ` • Synced ${item.sentAt}` : ''}
-                          </p>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Badge variant={isQueued ? 'amber' : isAnswered ? 'green' : 'outline'}>
-                            {item.status}
-                          </Badge>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              openAi(
-                                `Group Chat Intervention: ${item.text}`,
-                                '',
-                                'group-chat',
-                                item.id,
-                                docs[0] || null
-                              )
-                            }
-                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-amber/40 bg-amber/10 px-2.5 py-1 text-[11px] font-semibold text-amber hover:bg-amber/20"
-                          >
-                            <Bot className="h-3.5 w-3.5" /> AI intervene
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setReplyingToId((prev) => (prev === item.id ? null : item.id))
-                            }
-                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/15 px-2.5 py-1 text-[11px] font-semibold text-surface hover:bg-white/10"
-                          >
-                            <MessageSquareReply className="h-3.5 w-3.5" /> Simulate reply
-                          </button>
-                        </div>
-                      </div>
-
-                      {(item.replies || []).length > 0 && (
-                        <div className="mt-3 space-y-2 border-t border-white/10 pt-3">
-                          {item.replies.map((r) => (
-                            <div
-                              key={r.id}
-                              className="rounded-lg border border-green/25 bg-green/10 px-3 py-2"
+              </form>
+              <div className="space-y-3">
+                {(stats.outbox || []).length === 0 ? (
+                  <p className="text-xs text-muted">No queued questions yet.</p>
+                ) : (
+                  (stats.outbox || []).map((item) => {
+                    const isAnswered =
+                      item.status === 'Answered' || (item.replies?.length || 0) > 0
+                    const isQueued = item.status.includes('Queued')
+                    return (
+                      <div
+                        key={item.id}
+                        className="rounded-xl border border-white/10 bg-navy/55 p-4 text-xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="font-semibold text-surface">{item.text}</p>
+                            <p className="mt-0.5 text-[11px] text-muted">
+                              {item.createdAt ? `Drafted ${item.createdAt}` : 'Saved locally'}
+                              {item.sentAt ? ` • Synced ${item.sentAt}` : ''}
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Badge variant={isQueued ? 'amber' : isAnswered ? 'green' : 'outline'}>
+                              {item.status}
+                            </Badge>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openAi(
+                                  `Group Chat Intervention: ${item.text}`,
+                                  '',
+                                  'group-chat',
+                                  item.id,
+                                  docs[0] || null
+                                )
+                              }
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-amber/40 bg-amber/10 px-2.5 py-1 text-[11px] font-semibold text-amber hover:bg-amber/20"
                             >
-                              <p className="text-[11px] font-bold text-green">
-                                {r.author} • {r.at}
-                              </p>
-                              <p className="mt-0.5 text-surface/90">{r.text}</p>
-                            </div>
-                          ))}
+                              <Bot className="h-3.5 w-3.5" /> AI intervene
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setReplyingToId((prev) => (prev === item.id ? null : item.id))
+                              }
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/15 px-2.5 py-1 text-[11px] font-semibold text-surface hover:bg-white/10"
+                            >
+                              <MessageSquareReply className="h-3.5 w-3.5" /> Simulate reply
+                            </button>
+                          </div>
                         </div>
-                      )}
 
-                      {replyingToId === item.id && (
-                        <div className="mt-3 flex gap-2 border-t border-white/10 pt-3">
-                          <input
-                            type="text"
-                            value={replyDrafts[item.id] || ''}
-                            onChange={(e) =>
-                              setReplyDrafts((prev) => ({
-                                ...prev,
-                                [item.id]: e.target.value,
-                              }))
-                            }
-                            placeholder="Type a simulated coursemate reply..."
-                            className="flex-1 rounded-lg border border-white/15 bg-navy px-3 py-1.5 text-xs text-surface"
-                          />
-                          <Button
-                            type="button"
-                            size="sm"
-                            onClick={() => handleSendSimulatedReply(item.id)}
-                          >
-                            Reply
-                          </Button>
-                        </div>
-                      )}
-                    </div>
-                  )
-                })
-              )}
-            </div>
-          </Card>
+                        {(item.replies || []).length > 0 && (
+                          <div className="mt-3 space-y-2 border-t border-white/10 pt-3">
+                            {item.replies.map((r) => (
+                              <div
+                                key={r.id}
+                                className="rounded-lg border border-green/25 bg-green/10 px-3 py-2"
+                              >
+                                <p className="text-[11px] font-bold text-green">
+                                  {r.author} • {r.at}
+                                </p>
+                                <p className="mt-0.5 text-surface/90">{r.text}</p>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {replyingToId === item.id && (
+                          <div className="mt-3 flex gap-2 border-t border-white/10 pt-3">
+                            <input
+                              type="text"
+                              value={replyDrafts[item.id] || ''}
+                              onChange={(e) =>
+                                setReplyDrafts((prev) => ({
+                                  ...prev,
+                                  [item.id]: e.target.value,
+                                }))
+                              }
+                              placeholder="Type a simulated coursemate reply..."
+                              className="flex-1 rounded-lg border border-white/15 bg-navy px-3 py-1.5 text-xs text-surface"
+                            />
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() => handleSendSimulatedReply(item.id)}
+                            >
+                              Reply
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })
+                )}
+              </div>
+            </Card>
+
+            <ClassroomSpacesCard
+              classrooms={stats.classrooms || []}
+              onJoinClassroom={handleJoinClassroom}
+            />
+          </>
         )}
       </div>
 
