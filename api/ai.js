@@ -22,12 +22,12 @@ export default async function handler(req, res) {
     if (system) messages.push({ role: 'system', content: system })
     messages.push({ role: 'user', content: prompt })
 
-    const response = await fetch('[https://openrouter.ai/api/v1/chat/completions](https://openrouter.ai/api/v1/chat/completions)', {
+    const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
-        'HTTP-Referer': req.headers.origin || '[https://vercel.app](https://vercel.app)',
+        'HTTP-Referer': req.headers.origin || 'https://vercel.app',
         'X-Title': 'OffLearn',
       },
       body: JSON.stringify({
