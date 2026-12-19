@@ -165,7 +165,6 @@ function saveThreadsToStorage(threads) {
 function buildContextPrompt(turns, nextQuestion, excerpts = []) {
   const sections = []
 
-  // Keep prior turns minimal when grounded on docs so 0.5b models don't lose focus.
   if (excerpts.length === 0) {
     const recent = (turns || []).slice(-2)
     if (recent.length > 0) {
@@ -480,9 +479,11 @@ export default function LocalAiModal({
         excerpts,
       })
     } catch (err) {
-      setError(
-        `${err?.message || 'Could not reach AI.'} If offline without Ollama, use the saved explanation below.`
-      )
+      const hint =
+        mode === 'ollama'
+          ? 'Local Ollama is not reachable from the browser. Switch Routing to Auto (/api/ai) or use the saved explanation below.'
+          : 'Check OPENROUTER_API_KEY in Vercel Environment Variables and redeploy, or use the saved explanation below.'
+      setError(`${err?.message || 'Could not reach AI.'} ${hint}`)
     } finally {
       setLoading(false)
     }
@@ -564,7 +565,7 @@ export default function LocalAiModal({
               <Bot className="h-4 w-4 shrink-0 text-amber" />
               <h2 className="truncate text-sm font-bold text-surface sm:text-base">Ask AI</h2>
               <Badge className="max-w-[180px] truncate text-[10px]" variant="amber">
-                {provider || (mode === 'gemini' ? 'Gemini API' : 'qwen2.5:0.5b → Gemini')}
+                {provider || (mode === 'gemini' ? 'Gemini API' : mode === 'ollama' ? 'Local Ollama' : 'Auto (/api/ai)')}
               </Badge>
             </div>
             <p className="truncate text-[11px] text-muted">
@@ -783,7 +784,7 @@ export default function LocalAiModal({
                     onChange={(e) => setMode(e.target.value)}
                     className="w-full rounded-lg border border-white/15 bg-navy px-2.5 py-1.5 text-xs text-surface"
                   >
-                    <option value="auto">Auto (Qwen → Gemini)</option>
+                    <option value="auto">Auto (Hosted /api/ai → Gemini)</option>
                     <option value="ollama">Local Ollama only</option>
                     <option value="gemini">Gemini API only</option>
                   </select>

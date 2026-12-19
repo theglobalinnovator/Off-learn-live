@@ -1,6 +1,6 @@
 const OLLAMA_URL = 'http://localhost:11434/api/chat'
 const DEFAULT_OLLAMA_MODEL = 'qwen2.5:0.5b'
-const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash'
+const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash'
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
@@ -41,6 +41,45 @@ export async function callOllama({
   } catch (err) {
     if (err?.name === 'AbortError') {
       throw new Error(`Ollama timed out after ${Math.round(timeoutMs / 1000)}s.`)
+    }
+    throw err
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export async function callHostedAi({
+  prompt,
+  systemPrompt = '',
+  jsonMode = false,
+  timeoutMs = 25000,
+}) {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    throw new Error('Device is offline; hosted AI requires a connection.')
+  }
+
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+
+  try {
+    const res = await fetch('/api/ai', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({ prompt, system: systemPrompt, jsonMode }),
+    })
+
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      throw new Error(data?.error || `Hosted AI HTTP ${res.status}`)
+    }
+
+    const text = String(data?.text || '').trim()
+    if (!text) throw new Error('Hosted AI returned an empty response.')
+    return text
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      throw new Error(`Hosted AI timed out after ${Math.round(timeoutMs / 1000)}s.`)
     }
     throw err
   } finally {
@@ -135,28 +174,103 @@ export async function routeAiRequest({
     return { text, provider: `Gemini API (${geminiModel})`, usedFallback: false }
   }
 
-  try {
+  if (mode === 'ollama') {
     const text = await callOllama({
       model: ollamaModel,
       systemPrompt,
       prompt,
     })
     return { text, provider: `Local Ollama (${ollamaModel})`, usedFallback: false }
-  } catch (ollamaErr) {
-    if (mode === 'ollama') {
-      throw new Error(`Ollama unavailable: ${ollamaErr?.message || 'connection failed'}`)
+  }
+
+  // 'auto': try local Ollama only in DEV / explicit opt-in, then /api/ai, then Gemini if key supplied
+  const allowLocalFirst =
+    Boolean(import.meta.env?.DEV) || import.meta.env?.VITE_USE_LOCAL_OLLAMA === 'true'
+
+  if (allowLocalFirst) {
+    try {
+      const text = await callOllama({
+        model: ollamaModel,
+        systemPrompt,
+        prompt,
+        timeoutMs: 8000,
+      })
+      return { text, provider: `Local Ollama (${ollamaModel})`, usedFallback: false }
+    } catch {
+      // Fall through to hosted /api/ai proxy
     }
-    const text = await callGemini({
-      apiKey: geminiKey,
-      model: geminiModel,
-      systemPrompt,
-      prompt,
-    })
-    return {
-      text,
-      provider: `Gemini API (${geminiModel}, fallback)`,
-      usedFallback: true,
-      ollamaError: ollamaErr?.message || '',
+  }
+
+  try {
+    const text = await callHostedAi({ prompt, systemPrompt })
+    return { text, provider: 'Hosted AI (/api/ai)', usedFallback: false }
+  } catch (hostedErr) {
+    if ((geminiKey || '').trim()) {
+      const text = await callGemini({
+        apiKey: geminiKey,
+        model: geminiModel,
+        systemPrompt,
+        prompt,
+      })
+      return {
+        text,
+        provider: `Gemini API (${geminiModel}, fallback)`,
+        usedFallback: true,
+        hostedError: hostedErr?.message || '',
+      }
     }
+    throw hostedErr
+  }
+}
+
+export async function generateAiText({
+  prompt,
+  system = '',
+  jsonMode = false,
+  timeoutMs = 25000,
+}) {
+  const preferLocal =
+    Boolean(import.meta.env?.DEV) || import.meta.env?.VITE_USE_LOCAL_OLLAMA === 'true'
+
+  if (preferLocal) {
+    try {
+      const baseUrl = import.meta.env?.VITE_OLLAMA_URL || 'http://localhost:11434'
+      const model = import.meta.env?.VITE_OLLAMA_MODEL || DEFAULT_OLLAMA_MODEL
+      const fullPrompt = system ? `${system}\n\n${prompt}` : prompt
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), 8000)
+
+      try {
+        const res = await fetch(`${baseUrl}/api/generate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            model,
+            prompt: fullPrompt,
+            stream: false,
+            options: { temperature: 0.2 },
+          }),
+        })
+        if (res.ok) {
+          const data = await res.json()
+          if (data?.response) return { text: data.response, source: 'ollama-local' }
+        }
+      } finally {
+        clearTimeout(timer)
+      }
+    } catch {
+      // Fall through to hosted /api/ai
+    }
+  }
+
+  try {
+    const text = await callHostedAi({ prompt, systemPrompt: system, jsonMode, timeoutMs })
+    return { text, source: 'qwen-cloud' }
+  } catch {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      return { text: '', source: 'offline' }
+    }
+    return { text: '', source: 'fallback' }
   }
 }

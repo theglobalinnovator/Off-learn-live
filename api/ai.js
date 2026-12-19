@@ -10,8 +10,8 @@ export default async function handler(req, res) {
 
   try {
     const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body || {}
-    const prompt = String(body.prompt || '').trim()
-    const system = String(body.system || '').trim()
+    const prompt = String(body.prompt || '').trim().slice(0, 8000)
+    const system = String(body.system || '').trim().slice(0, 2000)
     const jsonMode = Boolean(body.jsonMode)
 
     if (!prompt) {
@@ -22,12 +22,12 @@ export default async function handler(req, res) {
     if (system) messages.push({ role: 'system', content: system })
     messages.push({ role: 'user', content: prompt })
 
-    const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+    const response = await fetch('[https://openrouter.ai/api/v1/chat/completions](https://openrouter.ai/api/v1/chat/completions)', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
-        'HTTP-Referer': req.headers.origin || 'https://vercel.app',
+        'HTTP-Referer': req.headers.origin || '[https://vercel.app](https://vercel.app)',
         'X-Title': 'OffLearn',
       },
       body: JSON.stringify({
@@ -38,7 +38,7 @@ export default async function handler(req, res) {
       }),
     })
 
-    const data = await response.json()
+    const data = await response.json().catch(() => ({}))
     if (!response.ok) {
       return res.status(response.status).json({
         error: data?.error?.message || 'Upstream Qwen request failed',
