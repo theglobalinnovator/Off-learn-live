@@ -991,7 +991,7 @@ export default function Dashboard({ session, onLogout, section = 'overview' }) {
                 </Badge>
               </div>
               <h1 className="mt-3 text-3xl font-bold text-surface lg:text-4xl">
-                Welcome back, {session?.name || 'Student'}
+                Welcome back, {session?.name || session?.username || 'Student'}
               </h1>
               <p className="mt-2 text-sm leading-relaxed text-muted">
                 Your uploaded notes and PDFs anchor explanations first; starter CBT banks stay tucked below for practice.
@@ -1142,6 +1142,57 @@ export default function Dashboard({ session, onLogout, section = 'overview' }) {
               setStats((prev) => ({ ...prev, subscriptionPlan: planId }))
             }
           />
+        )}
+
+        {section === 'account' && (
+          <Card className="p-7">
+            <CardHeader className="mb-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <CardTitle className="text-xl">Account Details</CardTitle>
+                  <CardDescription>
+                    Manage your local OffLearn profile and session on this device.
+                  </CardDescription>
+                </div>
+                <Badge variant="amber">
+                  {session?.level || '300L'} • {session?.role || 'Student'}
+                </Badge>
+              </div>
+            </CardHeader>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="rounded-2xl border border-white/10 bg-navy/55 p-4 text-xs">
+                <p className="text-muted">Display Name</p>
+                <p className="mt-1 text-sm font-bold text-surface">
+                  {session?.name || session?.username || 'Student'}
+                </p>
+              </div>
+              <div className="rounded-2xl border border-white/10 bg-navy/55 p-4 text-xs">
+                <p className="text-muted">Username</p>
+                <p className="mt-1 text-sm font-bold text-surface">
+                  {session?.username || 'guest'}
+                </p>
+              </div>
+              <div className="rounded-2xl border border-white/10 bg-navy/55 p-4 text-xs">
+                <p className="text-muted">Saved Notes &amp; Docs</p>
+                <p className="mt-1 text-sm font-bold text-surface">
+                  {docs.length} PDF/file{docs.length === 1 ? '' : 's'} • {(stats.sources || []).length} note{(stats.sources || []).length === 1 ? '' : 's'}
+                </p>
+              </div>
+              <div className="rounded-2xl border border-white/10 bg-navy/55 p-4 text-xs">
+                <p className="text-muted">Current Streak</p>
+                <p className="mt-1 text-sm font-bold text-surface">
+                  {stats.streakDays || 0} day{stats.streakDays === 1 ? '' : 's'}
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-6 flex flex-wrap gap-3">
+              <Button type="button" variant="outline" size="sm" onClick={onLogout}>
+                Log out
+              </Button>
+            </div>
+          </Card>
         )}
 
         {section === 'overview' && (

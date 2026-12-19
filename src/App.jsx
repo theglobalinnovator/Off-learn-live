@@ -111,6 +111,10 @@ export default function App() {
             element={<Dashboard session={session} onLogout={handleLogout} section="billing" />}
           />
           <Route
+            path="/dashboard/account"
+            element={<Dashboard session={session} onLogout={handleLogout} section="account" />}
+          />
+          <Route
             path="/dashboard/sources"
             element={<Dashboard session={session} onLogout={handleLogout} section="sources" />}
           />
